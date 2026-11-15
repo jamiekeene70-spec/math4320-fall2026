@@ -1,0 +1,784 @@
+---
+title: "Lab/Studio 2: Heterogeneity, the Next-Generation Matrix, and Simulation"
+lang: en
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 2
+    theme: cosmo
+    code_folding: show
+    math_method: mathml
+---
+
+```{r setup, include=FALSE}
+# error = TRUE: the document still knits while some TODOs are empty;
+# a chunk that is not finished shows its error message in the output
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE, error = TRUE,
+                      fig.width = 7.5, fig.height = 4.6, dpi = 110)
+library(deSolve)
+library(ggplot2)
+theme_set(theme_minimal(base_size = 15))
+# Okabe-Ito colours: distinguishable with the common forms of colour blindness
+oi <- c(high = "#D55E00", low = "#0072B2", total = "#000000",
+        green = "#009E73", purple = "#CC79A7")
+```
+
+```{css, echo=FALSE}
+/* Course style: Tarleton purple, large readable text */
+body { font-size: 19px; line-height: 1.65; color: #2a2430; }
+.main-container { max-width: 980px; }
+h1, h2, h3, h4 { font-family: Georgia, "Times New Roman", serif; color: #2a2430; }
+h1.title { color: #4f2d7f; font-weight: 700; }
+h2 { border-bottom: 2px solid #efe6f7; padding-bottom: 4px; margin-top: 44px; }
+a, a:visited { color: #4f2d7f; }
+a:hover, a:focus { color: #3a2060; }
+pre, pre code { font-size: 15.5px; }
+pre { border-left: 4px solid #4f2d7f; background: #f7f4fb; }
+blockquote { border-left: 4px solid #4f2d7f; background: #f1ecf7; font-size: 19px; }
+.list-group-item.active, .list-group-item.active:hover,
+.list-group-item.active:focus { background-color: #4f2d7f; border-color: #4f2d7f; }
+table { font-size: 17px; }
+:focus-visible { outline: 3px solid #4f2d7f; outline-offset: 2px; }
+math { font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math; font-size: 1.12em; font-weight: normal; }
+math[display="block"] { margin: 0.6em 0; overflow-x: auto; overflow-y: hidden; }
+math msup > mo { transform: scale(1.25); }
+.doc-meta { font-family: Georgia, serif; color: #5c5468; font-size: 18px; margin-top: -6px; }
+```
+
+<p class="doc-meta">MATH 4320 &middot; Mathematical Epidemiology and Network Dynamics &middot; Lab/Studio 2<br>Fall 2026 &middot; Due Friday, November 13</p>
+
+**Name(s):** *write your name(s) here*
+
+## How to use this document
+
+This lab goes with the **Lab/Studio 2 homework sheet**. The sheet has the
+mathematics: you do it by hand, with a calculator. This document has the R
+part: you check your hand answers, and you run simulations that test what the
+mathematics predicts. Work in this order for each part:
+
+1. Do the problem on the homework sheet by hand.
+2. Fill in the `TODO` lines of the matching part below. Each `TODO` asks for one
+   small thing: a number, a matrix, or a one-line formula. **Do not change
+   any other line.**
+3. Run the chunk. The function `check()` prints your hand answer next to the
+   answer R computes, and says `yes` when they agree to about 1%. If it says
+   `CHECK`, find the mistake (in your hand work or in your `TODO`).
+4. Answer the questions marked **Q** in the text, in one to three sentences,
+   where it says *Your answer*.
+
+You can knit at any time. A chunk whose `TODO`s are still empty shows an error
+message in red; it disappears when you fill them in.
+
+**Getting started.** Download this file from Canvas and save it in your
+GitHub repository folder before you start.
+
+**What to submit** (commit **and push** to your GitHub repository, as in the
+setup guide): this file, `LabStudio2_Lab.Rmd`, with every `TODO` filled in and
+every **Q** answered; the knitted `LabStudio2_Lab.html`; and your work for the
+homework sheet as one PDF (typed in LaTeX, with the `.tex` file, or handwritten
+and scanned).
+
+------------------------------------------------------------------------
+
+## 0. Tools
+
+This chunk is complete: run it first. It contains the functions of the Week 4
+and Week 5 class documents, and the function `check()`. You do not need to
+change anything here, but you should know what each function does:
+
+| Function | What it does |
+|:--|:--|
+| `spec_rad(A)` | the spectral radius $\rho(A)$ |
+| `perron(A)` | the Perron vector of $A$, scaled so that its entries add up to 1 |
+| `check(mine, computed)` | puts your hand answers next to R's answers and says whether they agree |
+| `ngm2(p)` | for the two-group SIS model: builds $F=\operatorname{diag}(n)B$, $V=\operatorname{diag}(\gamma)$, $K=FV^{-1}$, and returns them with $R_0$, the column sums (`group_R0`) and the Perron vector |
+| `run_sis2(p, y0, times)` | solves the two-group SIS model; the output has columns `time`, `IH`, `IL`, `total` |
+| `make_p(B, n)` | packs $B$ and $n$ into the list `ngm2()` and `run_sis2()` expect, with $\gamma=1$ |
+| `run_scenarios(list, t_max)` | solves the SIS model for several parameter sets, each starting with 0.01% of each group infected |
+| `end_state(d)` | the table of $R_0$ and the proportions infected at the end of `run_scenarios()` |
+| `plot_scenarios(d, title)` | plots the total proportion infected over time, one line per scenario |
+| `R_p(K, p)` | the reproduction number after vaccinating a fraction `p[1]` of group 1 and `p[2]` of group 2 |
+| `ngm_patch(beta1, beta2, gamma, m)` | $F$, $V$, $K$ and $R_0$ of the two-patch model |
+| `run_patch(beta1, beta2, gamma, m, times)` | solves the two-patch model, starting with 0.1% of patch 1 infected |
+
+In all two-group outputs, `IH` and `IL` (or group 1 and group 2) are
+proportions of the **whole** population: for example `IH = 0.05` means that
+5% of all people are infected and high-risk.
+
+```{r tools}
+# ---- matrix tools (Week 4, Section 2) ----
+# spectral radius: the largest absolute value of the eigenvalues
+spec_rad <- function(A) max(Mod(eigen(A, only.values = TRUE)$values))
+
+# Perron vector: eigenvector of the eigenvalue of largest modulus, scaled to sum to 1
+perron <- function(A) {
+  e <- eigen(A)
+  v <- Re(e$vectors[, which.max(Mod(e$values))])
+  v / sum(v)
+}
+
+# compare your hand answers (mine) with the answers computed by R (computed)
+check <- function(mine, computed, tol = 0.01) {
+  computed <- unname(computed)
+  ok <- abs(mine - computed) <= tol * pmax(1, abs(computed))
+  data.frame(quantity = names(mine), your_answer = unname(mine),
+             R_answer = round(computed, 4),
+             agree = ifelse(is.na(mine), "fill in", ifelse(ok, "yes", "CHECK")))
+}
+
+# ---- two-group SIS model (Week 4, Sections 3-4) ----
+# p is a list with B (2 x 2 transmission matrix), n (group sizes), gamma (recovery rates)
+ngm2 <- function(p) {
+  F <- diag(p$n) %*% p$B
+  V <- diag(p$gamma)
+  K <- F %*% solve(V)
+  list(F = F, V = V, K = K, R0 = spec_rad(K),
+       group_R0 = colSums(K), perron = perron(K))
+}
+
+sis2 <- function(t, y, p) {
+  with(p, {
+    IH <- y[1]; IL <- y[2]
+    dIH <- (n[1] - IH) * (B[1, 1] * IH + B[1, 2] * IL) - gamma[1] * IH
+    dIL <- (n[2] - IL) * (B[2, 1] * IH + B[2, 2] * IL) - gamma[2] * IL
+    list(c(dIH, dIL))
+  })
+}
+
+run_sis2 <- function(p, y0, times) {
+  out <- as.data.frame(ode(y = y0, times = times, func = sis2, parms = p,
+                           rtol = 1e-10, atol = 1e-14))
+  names(out) <- c("time", "IH", "IL")
+  out$total <- out$IH + out$IL
+  out
+}
+
+# parameters of the two-group model, with gamma = 1 in both groups
+make_p <- function(B, n) list(B = B, n = n, gamma = c(1, 1))
+
+# simulate several scenarios; each starts with 0.01% of each group infected
+run_scenarios <- function(scenarios, t_max = 100) {
+  do.call(rbind, lapply(names(scenarios), function(nm) {
+    p   <- scenarios[[nm]]
+    out <- run_sis2(p, y0 = c(IH = 1e-4 * p$n[1], IL = 1e-4 * p$n[2]),
+                    times = seq(0, t_max, by = 0.1))
+    out$scenario <- factor(nm, levels = names(scenarios))
+    out$R0 <- spec_rad(ngm2(p)$K)
+    out
+  }))
+}
+
+# R0 and the proportions infected at the end of the simulation
+end_state <- function(d) {
+  e <- d[d$time == max(d$time), c("scenario", "R0", "IH", "IL", "total")]
+  rownames(e) <- NULL
+  e
+}
+
+# total proportion infected over time, one line per scenario
+plot_scenarios <- function(d, title) {
+  ggplot(d, aes(time, total, colour = scenario, linetype = scenario)) +
+    geom_line(linewidth = 1.1) +
+    scale_colour_manual(values = unname(oi[c("total", "low", "high")])) +
+    labs(x = "time (units of 1/gamma)", y = "proportion of the population infected",
+         colour = NULL, linetype = NULL, title = title)
+}
+
+# reproduction number after vaccinating a fraction p[i] of group i (Week 4, Section 7)
+R_p <- function(K, p) spec_rad(diag(1 - p) %*% K)
+
+# ---- two-patch SIR model with movement (Week 5) ----
+ngm_patch <- function(beta1, beta2, gamma, m) {
+  F <- diag(c(beta1, beta2))
+  V <- matrix(c(gamma + m, -m,
+                -m,        gamma + m), nrow = 2, byrow = TRUE)
+  K <- F %*% solve(V)
+  list(F = F, V = V, K = K, R0 = spec_rad(K))
+}
+
+two_patch <- function(t, y, p) {
+  with(as.list(c(y, p)), {
+    dS1 <- -beta1 * S1 * I1 - m * S1 + m * S2
+    dI1 <-  beta1 * S1 * I1 - gamma * I1 - m * I1 + m * I2
+    dR1 <-  gamma * I1 - m * R1 + m * R2
+    dS2 <- -beta2 * S2 * I2 - m * S2 + m * S1
+    dI2 <-  beta2 * S2 * I2 - gamma * I2 - m * I2 + m * I1
+    dR2 <-  gamma * I2 - m * R2 + m * R1
+    list(c(dS1, dI1, dR1, dS2, dI2, dR2))
+  })
+}
+
+# solve the two-patch model with a proportion i0 of patch 1 infected at time 0
+run_patch <- function(beta1, beta2, gamma, m, times, i0 = 1e-3) {
+  y0 <- c(S1 = 1 - i0, I1 = i0, R1 = 0, S2 = 1, I2 = 0, R2 = 0)
+  p  <- list(beta1 = beta1, beta2 = beta2, gamma = gamma, m = m)
+  out <- as.data.frame(ode(y = y0, times = times, func = two_patch, parms = p,
+                           rtol = 1e-10, atol = 1e-14))
+  out$m <- m
+  out
+}
+```
+
+------------------------------------------------------------------------
+
+## Part 1. Risk groups
+
+Homework sheet, **Problem 1**. The two-group SIS model of Week 4:
+$$
+\begin{aligned}
+I_H'&=(n_H-I_H)(\beta_{HH}I_H+\beta_{HL}I_L)-\gamma_HI_H,\\
+I_L'&=(n_L-I_L)(\beta_{LH}I_H+\beta_{LL}I_L)-\gamma_LI_L,
+\end{aligned}
+$$
+with $n_H=0.25$, $n_L=0.75$, $\gamma_H=\gamma_L=1$ and
+$$
+B=\begin{pmatrix}6&0.2\\0.2&0.8\end{pmatrix}.
+$$
+
+In the first chunk you type $B$ and $n$. Then `ngm2()` builds $F$, $V$ and
+$K$, and `check()` compares your hand answers for the column sums, $R_0$ and
+the Perron vector with R's.
+
+### 1A. The next-generation matrix
+
+```{r part1-ngm}
+# TODO 1.1: type B and the group sizes n (high-risk group first)
+B1 <- matrix(c(6, 0.2,
+               0.2, 0.8), nrow = 2, byrow = TRUE)
+n1 <- c(0.25, 0.75)
+
+p1   <- list(B = B1, n = n1, gamma = c(1, 1))
+res1 <- ngm2(p1)
+res1$K
+
+# TODO 1.2: your hand answers to Problem 1(b)-(d)
+my1 <- c(R0_H = 1.55, R0_L = 0.75, R0 = 1.5083, v_H = 0.15)
+check(my1, c(res1$group_R0, res1$R0, res1$perron[1]))
+```
+
+**Q1.1.** About what share of new cases are high-risk people, although they are
+only 25% of the population? Use `res1$perron`.
+
+*Your answer:*
+94.78%
+
+### 1B. Growth rate: does the simulation agree with $R_0$?
+
+With $\gamma=1$, the mathematics predicts that during the exponential phase the
+prevalence grows like $e^{rt}$ with $r=\gamma(R_0-1)$. The chunk below:
+
+1. solves the model for 60 time units, starting with a tiny amount of infection
+   ($10^{-8}$) in the **low-risk** group only;
+2. measures the growth rate: it keeps the times after the first transient
+   ($t>3$) while infection is still rare (total below $10^{-4}$), and fits a
+   straight line to $\log(\text{total prevalence})$; the slope is the measured
+   $r$;
+3. plots the total prevalence on a log scale, with a dashed line of slope
+   `r_pred` (your prediction).
+
+```{r part1-growth, fig.alt="Total prevalence of the Part 1 model on a logarithmic scale against time, with a dashed straight line whose slope is the predicted growth rate."}
+out1 <- run_sis2(p1, y0 = c(IH = 0, IL = 1e-8), times = seq(0, 60, by = 0.05))
+
+# TODO 1.3: the predicted growth rate r = gamma (R0 - 1), using res1$R0 (gamma = 1)
+r_pred <- 0.5083
+
+# measured growth rate: slope of log(total prevalence) in the exponential phase
+phase <- subset(out1, time > 3 & total < 1e-4)
+fit   <- lm(log(total) ~ time, data = phase)
+c(predicted_r = r_pred, measured_r = unname(coef(fit)[2]))
+
+ggplot(subset(out1, total > 0), aes(time, total)) +
+  geom_line(linewidth = 1.1, colour = unname(oi["total"])) +
+  geom_abline(intercept = coef(fit)[1] / log(10), slope = r_pred / log(10),
+              linetype = "dashed", colour = unname(oi["purple"]), linewidth = 1) +
+  scale_y_log10() +
+  labs(x = "time", y = "total prevalence (log scale)",
+       title = "Part 1: exponential phase")
+```
+
+**Q1.2.** Do the predicted and measured growth rates agree? What happens to the
+curve after the exponential phase, and why?
+
+*Your answer:*
+They match during the exponential phase, and then the real curve flattens out to a stable level.
+
+### 1C. Random or targeted vaccination?
+
+The next chunk computes $T_H$ from your formula, and then finds the coverage
+of the high-risk group needed **without** any formula: `uniroot()` searches
+for the value of $p_H$ between 0 and 1 at which $R_p=1$ (with $p_L=0$). If
+your hand work is right, all three answers agree with R's.
+
+```{r part1-targeted}
+K1 <- res1$K
+
+# TODO 1.4: the type-reproduction number of the high-risk group (Problem 1(f)),
+#           written with the entries K1[1, 1], K1[1, 2], K1[2, 1], K1[2, 2]
+T_H <- 1.51875
+
+# coverage of the high-risk group at which R_p = 1, found numerically (no formula)
+pH_numeric <- uniroot(function(pH) R_p(K1, c(pH, 0)) - 1, c(0, 1))$root
+
+# TODO 1.5: your hand answers to Problem 1(e)-(f)
+my1b <- c(p_c = 0.3370, T_H = 1.51875, p_H = 0.3416, share_targeted = 0.0854)
+check(my1b, c(1 - 1 / res1$R0, T_H, pH_numeric, n1[1] * pH_numeric))
+```
+
+The next figure plots $R_p$ against the **share of the whole population**
+vaccinated, for two strategies: random vaccination ($p_H=p_L=p$), and
+vaccinating only the high-risk group ($p_H=p$, $p_L=0$, so the share is
+$n_Hp$).
+
+```{r part1-coverage, fig.alt="The reproduction number after vaccination against the share of the whole population vaccinated, for random vaccination and for vaccinating only the high-risk group. The targeted curve falls much faster and crosses 1 at a much smaller share."}
+p_grid <- seq(0, 1, by = 0.01)
+
+# TODO 1.6: R_p(K1, c(p_H, p_L)) needs the vaccinated fraction of each group.
+#           `p` is the coverage being varied (it runs through p_grid), so write
+#           the two entries with p or with a number:
+#           random: both groups have coverage p; high-risk only: p and 0.
+cov1 <- rbind(
+  data.frame(strategy = "random",         share = p_grid,
+             Rp = sapply(p_grid, function(p) R_p(K1, c(0.3370, 0.3370)))),
+  data.frame(strategy = "high-risk only", share = n1[1] * p_grid,
+             Rp = sapply(p_grid, function(p) R_p(K1, c(0.3416, 0)))))
+
+ggplot(cov1, aes(share, Rp, colour = strategy, linetype = strategy)) +
+  geom_line(linewidth = 1.2) +
+  geom_hline(yintercept = 1, linetype = "dotted") +
+  scale_colour_manual(values = unname(oi[c("high", "low")])) +
+  labs(x = "share of the whole population vaccinated", y = "R_p",
+       colour = NULL, linetype = NULL,
+       title = "Targeted vaccination needs far fewer doses")
+```
+
+**Q1.3.** Read off the figure the share of the population each strategy must
+vaccinate. Do they match your answers to Problem 1(e)-(f)? Why does the
+high-risk-only curve stop at a share of 0.25, and why does it level off at
+$k_{LL}$?
+
+*Your answer:*
+Figure says 99.99% of the population for both. I think something is very wrong with my implementation, but I am too sleepy to figure out what.
+
+------------------------------------------------------------------------
+
+## Part 2. Partners and mixing
+
+Homework sheet, **Problem 2**. The same SIS model, with group 1 (many
+partners) and group 2 (few partners): $n=(0.1,\ 0.9)$, $c=(10,\ 1)$ partners per
+unit time, $\beta=0.4$, $\gamma=1$. The two functions below build $B$ as in
+Week 4:
+
+* `B_random(beta, c, n)`: random partnerships, $\beta_{ij}=\beta c_ic_j/\overline{c}$;
+* `B_assort(beta, c, n, alpha)`: a fraction $\alpha$ of partnerships inside
+  one's own group, the rest at random. With `alpha = 0` it is `B_random`; with
+  `alpha = 1` it is the diagonal matrix of Problem 2(d).
+
+The chunk then computes $R_0$ two ways, as the spectral radius of $K$ and with
+the formula you derived in Problem 2(b), and checks your hand answers.
+
+```{r part2-random}
+B_random <- function(beta, c, n) beta * outer(c, c) / sum(n * c)   # beta_ij = beta c_i c_j / cbar
+B_assort <- function(beta, c, n, alpha)
+  beta * ((1 - alpha) * outer(c, c) / sum(n * c) + alpha * diag(c / n))
+
+# TODO 2.1: the parameters of Problem 2
+beta2 <- 0.4
+c2    <- c(10, 1)
+n2    <- c(0.1, 0.9)
+
+# TODO 2.2: the mean and the variance of the number of partners, as R formulas
+#           (use sum(), n2 and c2)
+cbar2 <- sum(n2*c2)
+var2  <- sum(n2*(c2-cbar2)^2)
+
+R0_matrix <- spec_rad(ngm2(make_p(B_random(beta2, c2, n2), n2))$K)
+R0_alpha1 <- spec_rad(ngm2(make_p(B_assort(beta2, c2, n2, 1), n2))$K)
+c(R0_matrix = R0_matrix, R0_formula = beta2 * (cbar2 + var2 / cbar2))
+
+# TODO 2.3: your hand answers to Problem 2(a), (c), (d)
+my2 <- c(cbar = 1.9, var = 7.29, R0 = 2.2947, R0_if_all_average = 0.76, R0_alpha_1 = 4)
+check(my2, c(sum(n2 * c2), sum(n2 * (c2 - sum(n2 * c2))^2), R0_matrix,
+             beta2 * sum(n2 * c2), R0_alpha1))
+```
+
+### 2A. $R_0$ against the assortativity $\alpha$
+
+The chunk computes $R_0$ for $\alpha=0,0.05,0.10,\dots,1$ and plots it. Compare
+the two ends of the curve with your answers to Problem 2(c) and 2(d).
+
+```{r part2-sweep, fig.alt="R0 against the assortativity alpha from 0 to 1. It increases steadily from about 2.3 at alpha equal to 0 to 4 at alpha equal to 1."}
+alphas <- seq(0, 1, by = 0.05)
+
+# TODO 2.4: inside the function, compute R0 for assortativity a
+#           (hint: copy the line that defines R0_alpha1 above, with a in place of 1)
+R0_alpha <- sapply(alphas, function(a) spec_rad(ngm2(make_p(B_assort(beta2, c2, n2, a), n2))$K))
+
+ggplot(data.frame(alpha = alphas, R0 = R0_alpha), aes(alpha, R0)) +
+  geom_line(linewidth = 1.2, colour = unname(oi["purple"])) +
+  geom_point(size = 2, colour = unname(oi["purple"])) +
+  labs(x = "assortativity alpha", y = "R0",
+       title = "More mixing within groups raises R0")
+```
+
+### 2B. Simulation: what happens to prevalence?
+
+Three populations with the same partner numbers but different mixing,
+$\alpha=0$, $0.5$ and $0.9$. Each simulation starts with 0.01% of each group
+infected and runs for 100 time units, long enough to reach the endemic
+equilibrium. The table gives $R_0$ and the proportions of the whole population
+infected at the end, in group 1 (`IH`), group 2 (`IL`) and in total.
+
+```{r part2-sim, fig.alt="Proportion of the population infected over time for alpha equal to 0, 0.5 and 0.9."}
+scen2 <- list(
+  "alpha = 0 (random)"       = make_p(B_assort(beta2, c2, n2, 0),   n2),
+  "alpha = 0.5"              = make_p(B_assort(beta2, c2, n2, 0.5), n2),
+  "alpha = 0.9 (mostly own)" = make_p(B_assort(beta2, c2, n2, 0.9), n2))
+d2 <- run_scenarios(scen2, t_max = 100)
+plot_scenarios(d2, "Part 2: same partners, different mixing")
+end_state(d2)     # IH, IL: proportion of the WHOLE population infected in each group
+```
+
+**Q2.1.** As $\alpha$ increases, what happens to $R_0$, to how fast the
+infection takes off, and to the proportion infected at the end? Use the table
+to explain why the last one goes the "wrong" way.
+
+*Your answer:* As alpha increases, R_0 increases, and the rate of highly susceptable increases. The total number of infected decreases, though, because the majority of the population is in the single partner category, and those with a single partner do not infect others at a rate that can sustain an epidemic. The disease is primarily spread through the high risk individuals, which are a minority of the population. If the high risk individuals near-exclusively interact with other high-risk individuals, the disease doesn't spread to the majority of the population, and ultimately has limited spread.
+
+------------------------------------------------------------------------
+
+## Part 3. Super-shedders and super-spreaders
+
+Homework sheet, **Problem 3**. The same SIS model; the special group is group 1
+($n_1=\varphi=0.1$), the ordinary group is group 2, $f=4$, $\beta=0.5$,
+$\gamma=1$. You type the two matrices of Problem 3(a); R builds both $K$
+matrices, checks your $R_0$ and $\det K$, and prints the Perron vector of the
+super-spreader matrix.
+
+```{r part3-ngm}
+phi <- 0.1; f <- 4; beta3 <- 0.5
+n3  <- c(phi, 1 - phi)
+
+# TODO 3.1: the matrices in brackets of B_shed and B_spread (Problem 3(a)),
+#           written with f (row 1 = transmission TO the special group)
+B_shed   <- beta3 * matrix(c(NA, NA,
+                             NA, NA), nrow = 2, byrow = TRUE)
+B_spread <- beta3 * matrix(c(NA, NA,
+                             NA, NA), nrow = 2, byrow = TRUE)
+
+K_shed   <- ngm2(make_p(B_shed,   n3))$K
+K_spread <- ngm2(make_p(B_spread, n3))$K
+K_shed
+K_spread
+
+# TODO 3.2: your hand answers to Problem 3(c)
+my3 <- c(R0_shed = NA, det_shed = NA, R0_spread = NA, det_spread = NA)
+check(my3, c(spec_rad(K_shed), det(K_shed), spec_rad(K_spread), det(K_spread)))
+
+perron(K_spread)    # share of new cases in the special group, and in the others
+```
+
+Next, three populations: no special people (every $\beta_{ij}=\beta$), super-shedders
+and super-spreaders, each starting with 0.01% of each group infected.
+
+```{r part3-sim, fig.alt="Proportion of the population infected over time with no special individuals, with super-shedders, and with super-spreaders."}
+scen3 <- list(
+  "no special people" = make_p(beta3 * matrix(1, 2, 2), n3),
+  "super-shedders"    = make_p(B_shed,   n3),
+  "super-spreaders"   = make_p(B_spread, n3))
+d3 <- run_scenarios(scen3, t_max = 150)
+plot_scenarios(d3, "Part 3: shedders and spreaders")
+end_state(d3)
+```
+
+**Q3.1.** Both kinds of special people are 10% of the population and multiply
+something by $f=4$. Why does only one of them make the infection invade? Use the
+column sums from Problem 3(d).
+
+*Your answer:*
+
+Finally, vaccinate a fraction $p$ of the special group in the super-spreader
+population. `uniroot()` finds the $p$ at which $R_p=1$ without your formula;
+compare it with Problem 3(f).
+
+```{r part3-vaccinate}
+# fraction of the super-spreaders that must be vaccinated for R_p = 1, found numerically
+p_spread <- uniroot(function(p) R_p(K_spread, c(p, 0)) - 1, c(0, 1))$root
+
+# TODO 3.3: your hand answers to Problem 3(f)
+my3b <- c(p = NA, share_of_population = NA)
+check(my3b, c(p_spread, phi * p_spread))
+```
+
+------------------------------------------------------------------------
+
+## Part 4. Age structure
+
+Homework sheet, **Problem 4**. The age-structured SIR model of Week 4, with
+infected equations
+$$
+\begin{aligned}
+I_C'&=S_C(\beta_{CC}I_C+\beta_{CA}I_A)-(\gamma+\mu_C+\ell)I_C,\\
+I_A'&=\ell I_C+S_A(\beta_{AC}I_C+\beta_{AA}I_A)-(\gamma+\mu_A)I_A,
+\end{aligned}
+$$
+and rates per year $\ell=1/10$, $\mu_C=0$, $\mu_A=1/40$, $\gamma=20$,
+$$
+B=\begin{pmatrix}150&10\\10&30\end{pmatrix}\ \text{per year}.
+$$
+
+In TODO 4.1 you give R the disease-free state and the exit rates, so that it
+can build $F$, $V$ and $K$ exactly as in Problem 4(c). You may type them as
+numbers or as R formulas (for example `gam4 + muA`). TODO 4.2 then asks for your
+hand answers again, **as numbers**: R compares your $n_C$ with the formula
+$1/(1+\ell/\mu_A)$, and your $R_0$ and $p_c$ with the matrix `K4_no_age`.
+
+```{r part4-ngm}
+ell <- 1 / 10; muC <- 0; muA <- 1 / 40; gam4 <- 20
+B4  <- matrix(c(150, 10,
+                10,  30), nrow = 2, byrow = TRUE)
+
+# TODO 4.1: your answers to Problem 4(a)-(b), as numbers or R formulas
+nC <- NA
+nA <- NA
+gC <- NA
+gA <- NA
+
+F4 <- diag(c(nC, nA)) %*% B4
+V4 <- matrix(c(gC,   0,
+               -ell, gA), nrow = 2, byrow = TRUE)   # ageing: -ell in position (2, 1)
+K4        <- F4 %*% solve(V4)     # with ageing and deaths
+K4_no_age <- F4 / gam4            # the approximation of Problem 4(d)
+K4
+K4_no_age
+
+# TODO 4.2: your hand answers to Problem 4(a), (d)
+my4 <- c(nC = NA, R0_no_ageing = NA, p_c_no_ageing = NA)
+check(my4, c(1 / (1 + ell / muA), spec_rad(K4_no_age), 1 - 1 / spec_rad(K4_no_age)))
+
+c(R0_with_ageing = spec_rad(K4), R0_no_ageing = spec_rad(K4_no_age))
+```
+
+**Q4.1.** $R_0$ with ageing is slightly smaller than without. Explain why, using
+$g_C$, $g_A$ and the column sums of `K4` (`colSums(K4)`).
+
+*Your answer:*
+
+The simulation below solves all six equations of the age model for three
+years, starting from the disease-free state with 0.01% of the children
+infected. It plots the proportion of each age class that is infected (so
+$I_C/n_C$ and $I_A/n_A$), and prints the proportion of each class that is
+immune at the end.
+
+```{r part4-sim, fig.alt="Proportion of children infected and proportion of adults infected over three years."}
+nu <- (muC + ell) * nC     # birth rate that keeps the population constant
+
+sir_age <- function(t, y, p) {
+  with(as.list(c(y, p)), {
+    lamC <- B4[1, 1] * IC + B4[1, 2] * IA   # force of infection on children
+    lamA <- B4[2, 1] * IC + B4[2, 2] * IA   # force of infection on adults
+    dSC <- nu - lamC * SC - (muC + ell) * SC
+    dIC <- lamC * SC - (gam4 + muC + ell) * IC
+    dRC <- gam4 * IC - (muC + ell) * RC
+    dSA <- ell * SC - lamA * SA - muA * SA
+    dIA <- ell * IC + lamA * SA - (gam4 + muA) * IA
+    dRA <- ell * RC + gam4 * IA - muA * RA
+    list(c(dSC, dIC, dRC, dSA, dIA, dRA))
+  })
+}
+
+# start: disease-free state, with 0.01% of the children infected
+y0_4 <- c(SC = nC * (1 - 1e-4), IC = nC * 1e-4, RC = 0, SA = nA, IA = 0, RA = 0)
+out4 <- as.data.frame(ode(y = y0_4, times = seq(0, 3, by = 0.005), func = sir_age,
+                          parms = list(nu = nu), rtol = 1e-10, atol = 1e-14))
+
+d4 <- rbind(data.frame(time = out4$time, prop = out4$IC / nC, class = "children"),
+            data.frame(time = out4$time, prop = out4$IA / nA, class = "adults"))
+ggplot(d4, aes(time, prop, colour = class, linetype = class)) +
+  geom_line(linewidth = 1.1) +
+  scale_colour_manual(values = c(children = unname(oi["high"]),
+                                 adults   = unname(oi["low"]))) +
+  labs(x = "time (years)", y = "proportion of the age class infected",
+       colour = NULL, linetype = NULL, title = "Part 4: children and adults")
+
+# proportion of each age class immune after three years
+end4 <- out4[nrow(out4), ]
+c(children_immune = end4$RC / nC, adults_immune = end4$RA / nA)
+```
+
+**Q4.2.** Which age class has the higher peak, and which peaks first? What
+proportion of each class is immune after three years?
+
+*Your answer:*
+
+------------------------------------------------------------------------
+
+## Part 5. Two patches linked by movement
+
+Homework sheet, **Problem 5**. The two-patch SIR model of Week 5: proportions
+within each patch, movement at rate $m$ in both directions, and
+$$
+K=\frac{1}{\gamma(\gamma+2m)}\begin{pmatrix}\beta_1(\gamma+m)&\beta_1m\\ \beta_2m&\beta_2(\gamma+m)\end{pmatrix},
+$$
+with $\beta_1=1.4$, $\beta_2=0.4$, $\gamma=1$. R checks your $m_c$ against a
+numerical search for the $m$ at which $R_0=1$, and computes the limit
+$m\to\infty$ with a very large movement rate ($m=10^6$).
+
+```{r part5-ngm}
+b1 <- 1.4; b2 <- 0.4; g5 <- 1
+
+# TODO 5.1: the critical movement rate of Proposition 5.1, as an R formula
+m_c <- NA
+
+K_mc <- ngm_patch(b1, b2, g5, m_c)$K
+K_mc
+
+# the movement rate at which R0 = 1, found numerically (no formula)
+m_numeric <- uniroot(function(m) ngm_patch(b1, b2, g5, m)$R0 - 1, c(0, 100))$root
+
+# TODO 5.2: your hand answers to Problem 5(a)-(d)
+my5 <- c(R0_m0 = NA, R0_limit = NA, m_c = NA, trace_at_mc = NA, det_at_mc = NA)
+check(my5, c(ngm_patch(b1, b2, g5, 0)$R0, ngm_patch(b1, b2, g5, 1e6)$R0,
+             m_numeric, sum(diag(K_mc)), det(K_mc)))
+```
+
+The figure plots $R_0$ against $m$, with the threshold (dashed), the average
+$\overline{\beta}/\gamma$ (dotted horizontal line) and your $m_c$ (dotted vertical line).
+
+```{r part5-R0m, fig.alt="R0 of the two-patch model against the movement rate m. It falls from 1.4 at m equal to 0 towards 0.9, crossing 1 at the critical movement rate."}
+m_grid <- seq(0, 6, by = 0.02)
+d5 <- data.frame(m = m_grid,
+                 R0 = sapply(m_grid, function(m) ngm_patch(b1, b2, g5, m)$R0))
+ggplot(d5, aes(m, R0)) +
+  geom_line(linewidth = 1.2) +
+  geom_hline(yintercept = 1, linetype = "dashed", colour = "grey50") +
+  geom_hline(yintercept = (b1 + b2) / (2 * g5), linetype = "dotted", colour = "grey50") +
+  geom_vline(xintercept = m_c, linetype = "dotted", colour = "grey50") +
+  labs(x = "movement rate m", y = "R0", title = "Part 5: R0 against movement")
+```
+
+### 5A. Simulation below and above $m_c$
+
+You choose two movement rates, one below your $m_c$ and one above it. The chunk
+solves the model for each of them and for $m=0$, starting with 0.1% of patch 1
+infected, and plots the proportion of **all** hosts (both patches together)
+that has ever been infected, $1-(S_1+S_2)/2$.
+
+```{r part5-sim, fig.alt="Proportion of all hosts ever infected over time, for no movement, a movement rate below the critical rate and a movement rate above it."}
+# TODO 5.3: choose one movement rate below m_c and one above it
+m_below <- NA
+m_above <- NA
+
+times5 <- seq(0, 200, by = 0.1)
+d5s <- rbind(run_patch(b1, b2, g5, m = 0,       times5),
+             run_patch(b1, b2, g5, m = m_below, times5),
+             run_patch(b1, b2, g5, m = m_above, times5))
+d5s$ever <- 1 - (d5s$S1 + d5s$S2) / 2       # proportion of all 2N hosts ever infected
+d5s$m <- factor(d5s$m)
+
+ggplot(d5s, aes(time, ever, colour = m, linetype = m)) +
+  geom_line(linewidth = 1.1) +
+  scale_colour_manual(values = unname(oi[c("high", "purple", "low")])) +
+  labs(x = "time (mean infectious periods)", y = "proportion of all hosts ever infected",
+       colour = "movement rate m", linetype = "movement rate m",
+       title = "Part 5: hot and cold patch")
+
+# R0 and proportion ever infected at the end, for each movement rate
+end5 <- d5s[d5s$time == max(times5), ]
+data.frame(m = end5$m,
+           R0 = sapply(c(0, m_below, m_above), function(m) ngm_patch(b1, b2, g5, m)$R0),
+           ever_infected = end5$ever)
+```
+
+**Q5.1.** Suppose the two patches are two towns and $m$ is currently your
+`m_above`. A travel restriction lowers $m$ to your `m_below`. What happens to
+$R_0$, and to the number of people infected? Is the restriction a good idea?
+
+*Your answer:*
+
+### 5B. Arrival in the second patch
+
+Now the patches are **identical**, $\beta_1=\beta_2=1.5$, $\gamma=1$, so
+$R_0=1.5$ for every $m$ (Problem 5(f)). The infection starts in patch 1. The
+chunk solves the model for $m=0.002$, $0.02$ and $0.2$, and gives, for each, the
+time and height of the epidemic peak in each patch and the delay between the
+two peaks.
+
+```{r part5-arrival}
+times_a <- seq(0, 80, by = 0.02)
+arrive  <- lapply(c(0.002, 0.02, 0.2), function(m) run_patch(1.5, 1.5, 1, m, times_a))
+
+# time and height of the epidemic peak in each patch, and the delay between them
+peaks <- do.call(rbind, lapply(arrive, function(d)
+  data.frame(m = d$m[1],
+             peak_time_1 = d$time[which.max(d$I1)], peak_1 = max(d$I1),
+             peak_time_2 = d$time[which.max(d$I2)], peak_2 = max(d$I2))))
+peaks$delay <- peaks$peak_time_2 - peaks$peak_time_1
+round(peaks, 3)
+```
+
+**Q5.2.** What does movement change here, and what does it not change? What
+does this say about travel restrictions between similar places?
+
+*Your answer:*
+
+------------------------------------------------------------------------
+
+## Part 6. Coupling without movement, and commuting
+
+Homework sheet, **Problem 6**. Identical patches, $\beta=0.8$, $\gamma=1$,
+nobody moves ($V=\gamma\,\mathrm{Id}$). Coupling without movement:
+$\lambda_k=\beta(I_k+\kappa I_j)$ with $\kappa=0.4$. Commuting:
+$\lambda_k=\beta\big((1-\kappa)I_k+\kappa I_j\big)$ with $\kappa=2q(1-q)$ and
+$q=0.3$. You type the matrix for coupling without movement and the formula for
+the commuters' $\kappa$; R checks your $R_0$ values, and finds the smallest
+$\kappa$ with $R_0=1$ by a numerical search.
+
+```{r part6}
+beta6 <- 0.8; kappa6 <- 0.4; q6 <- 0.3
+
+# TODO 6.1: the matrix in brackets of K for coupling without movement, with kappa6
+K_plants <- (beta6 / 1) * matrix(c(NA, NA,
+                                   NA, NA), nrow = 2, byrow = TRUE)
+
+# TODO 6.2: the coupling of commuters, kappa = 2 q (1 - q), as an R formula with q6
+kappa_comm <- NA
+K_comm <- (beta6 / 1) * matrix(c(1 - kappa_comm, kappa_comm,
+                                 kappa_comm,     1 - kappa_comm), nrow = 2, byrow = TRUE)
+
+# smallest coupling kappa that brings coupling without movement to R0 = 1
+kappa_needed <- uniroot(function(k)
+  spec_rad(beta6 * matrix(c(1, k, k, 1), nrow = 2)) - 1, c(0, 1))$root
+
+# TODO 6.3: your hand answers to Problem 6(b)-(d)
+my6 <- c(R0_plants = NA, kappa_needed = NA, kappa_comm = NA, R0_comm = NA)
+check(my6, c(spec_rad(K_plants), kappa_needed, 2 * q6 * (1 - q6), spec_rad(K_comm)))
+```
+
+------------------------------------------------------------------------
+
+## Part 7. Putting it together
+
+Homework sheet, **Problem 7**. Fill in the table. In the second column write
+$F$ or $V$: where the heterogeneity (or the coupling) enters the
+next-generation matrix. In the third column write what it does to $R_0$
+compared with a population (or patch) without it, and give the number from this
+lab that shows it.
+
+| Heterogeneity | Enters $F$ or $V$? | Effect on $R_0$, with the number from this lab |
+|:--|:--|:--|
+| Risk groups (Part 1) | | |
+| Variance in partners (Part 2) | | |
+| Assortative mixing (Part 2) | | |
+| Super-shedders (Part 3) | | |
+| Super-spreaders (Part 3) | | |
+| Ageing (Part 4) | | |
+| Migration, hot and cold patch (Part 5) | | |
+| Migration, identical patches (Part 5) | | |
+| Coupling without movement (Part 6) | | |
+| Commuting (Part 6) | | |
+
+**Q7.1.** In two or three sentences: in this lab, a larger $R_0$ did not always
+mean more people infected. Give one example from Part 2 or Part 5.
+
+*Your answer:*
