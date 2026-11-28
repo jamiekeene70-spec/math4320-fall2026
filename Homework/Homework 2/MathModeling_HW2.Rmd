@@ -1,0 +1,138 @@
+---
+title: "Math Modeling HW 2"
+author: "Jamie Keene"
+date: "2026-11-21"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+```
+
+## Question 1
+
+Task: Check the phase-line analysis in the notes and the derivations made during class and follow the same intuition applying it to the SIS model. Particularly, what is described in the cases in the notes (Case R0<1 and Case R0>1).
+
+# Reducing to a single equation
+$$S = N_0 - I$$
+$$I' = \beta I S - \gamma I = \beta I (N_0 - I) - \gamma I$$
+$$I' = \beta I N_0 - \beta I^2 - \gamma I = (\beta N_0 - \gamma) I - \beta I^2$$
+$$I'' = \beta N_0 - \gamma - 2 \beta I$$
+At the disease-free equilibrium, $I = 0$, $I'' = \beta N_0 - \gamma$. 
+
+
+If $\gamma > \beta$, AKA $R_0 < 1$ the point is stable. Otherwise, at $R_0 > 1$, $I = 0$ is unstable. 
+At the endemic equilibrium $I = \frac{\beta N_0 - \gamma}{2 \beta}$ is unstable regardless of whether $\gamma$ or $\beta$ is larger.
+
+```{r f def}
+f <- function(I, beta, gamma, N_0)
+{
+  dI <- (beta * N_0 - gamma) * I - beta * I^2
+  return(dI)
+}
+```
+
+```{r plotting the phase line R_0<1}
+#case 1 R_0 < 1 Case 2 R_0 > 1
+beta1 <- 0.5
+gamma1 <- 0.2
+
+
+
+rangeF1 <- c(-2,2)
+
+eqF1 <- c(0, (beta1 - gamma1)/(2*beta1))
+
+eps <- 1e-5
+df_dy1 <- (f(eqF1 + eps, beta1, gamma1, 1) - f(eqF1 - eps, beta1, gamma1, 1)) / (2 * eps)
+
+pt_styles1 <- ifelse(df_dy1 < 0, 19, 21)
+
+
+plot(0, 0, type = "n", xlim = c(-1, 1), ylim = rangeF1,
+     xaxt = "n", xlab = "", ylab = "State Variable (I)",
+     bty = "n", main = "1D Phase Line")
+abline(v = 0, lwd = 2, col = "darkgray")
+boundaries <- sort(c(rangeF1[1], eqF1, rangeF1[2]))
+
+for (i in 1:(length(boundaries) - 1)) {
+  y_low <- boundaries[i]
+  y_high <- boundaries[i + 1]
+  y_mid <- (y_low + y_high) / 2
+  slope <- f(y_mid, beta1, gamma1, 1)
+  arrow_len <- (y_high - y_low) * 0.25
+  
+  if (slope > 0) {
+    # Point UP
+    arrows(x0 = 0, y0 = y_mid - arrow_len/2,
+           x1 = 0, y1 = y_mid + arrow_len/2,
+           length = 0.12, lwd = 2, col = "blue")
+  } else if (slope < 0) {
+    # Point DOWN
+    arrows(x0 = 0, y0 = y_mid + arrow_len/2,
+           x1 = 0, y1 = y_mid - arrow_len/2,
+           length = 0.12, lwd = 2, col = "red")
+  }
+}
+
+points(rep(0, length(eqF1)), eqF1,
+       pch = pt_styles1, bg = "white", cex = 1.8, lwd = 2)
+
+```
+
+```{r plotting the phase line R_0 > 1}
+beta2 <- 0.2
+gamma2 <- 0.5
+
+rangeF2 <- c(-2,2)
+
+eqF2 <- c(0, (beta2 - gamma2)/(2*beta2))
+
+df_dy2 <- (f(eqF2 + eps, beta2, gamma2, 1) - f(eqF2 - eps, beta2, gamma2, 1)) / (2 * eps)
+
+pt_styles2 <- ifelse(df_dy2 < 0, 19, 21)
+plot(0, 0, type = "n", xlim = c(-1, 1), ylim = rangeF2,
+     xaxt = "n", xlab = "", ylab = "State Variable (I)",
+     bty = "n", main = "1D Phase Line")
+abline(v = 0, lwd = 2, col = "darkgray")
+boundaries <- sort(c(rangeF2[1], eqF2, rangeF2[2]))
+
+for (i in 1:(length(boundaries) - 1)) {
+  y_low <- boundaries[i]
+  y_high <- boundaries[i + 1]
+  y_mid <- (y_low + y_high) / 2
+  slope <- f(y_mid, beta2, gamma2, 1)
+  arrow_len <- (y_high - y_low) * 0.25
+  
+  if (slope > 0) {
+    # Point UP
+    arrows(x0 = 0, y0 = y_mid - arrow_len/2,
+           x1 = 0, y1 = y_mid + arrow_len/2,
+           length = 0.12, lwd = 2, col = "blue")
+  } else if (slope < 0) {
+    # Point DOWN
+    arrows(x0 = 0, y0 = y_mid + arrow_len/2,
+           x1 = 0, y1 = y_mid - arrow_len/2,
+           length = 0.12, lwd = 2, col = "red")
+  }
+}
+
+points(rep(0, length(eqF2)), eqF2,
+       pch = pt_styles2, bg = "white", cex = 1.8, lwd = 2)
+```
+
+## Question 2
+Task: Go into the details of the "Worked check" to analyze the stability of equilibrium points following the results of linearization theorems, and particularly the Routh-Hurwitz conditions.
+J = [-$\beta I^* - \mu$   , $-\beta S^*$            ,  0      ]
+    [$\beta I^*$          , $\beta S^* -\gamma-\mu$ ,  0      ]
+    [0                    , $\gamma$                , $-\mu$  ]
+
+tr(J) = $-\mu R_0 - \mu$\\
+
+det(J) = $-\mu^2 (\gamma + \mu)(R_0 -1)$
+    
+$\Lambda_1 = -\mu$
+tr(2x2) = $-\mu R_0 < 0$ Death Rate and $R_0$ are always positive values
+det(2x2) =$\mu (\gamma + \mu)(R_0 -1)$ > 0 when R_0 > 1, because recovery rate and death rate are always positive values.
+Therefore, tr(2x2)-det(2x2) < 0 as long as R_0 > 1 and thus the endemic equilibrium is stable only if R_0>1
