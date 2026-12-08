@@ -1,0 +1,487 @@
+---
+title: "Homework: Epidemics, Vaccination and Surveillance on Networks"
+lang: en
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 2
+    theme: cosmo
+    code_folding: show
+    math_method: mathml
+---
+
+```{r setup, include=FALSE}
+# error = TRUE: the document still knits while some TODOs are empty;
+# a chunk that is not finished shows its error message in the output
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE, error = TRUE,
+                      fig.width = 9, fig.height = 4.6, dpi = 110)
+library(igraph)
+set.seed(4320)
+```
+
+```{css, echo = FALSE}
+body { font-size: 18px; line-height: 1.6; }
+.main-container { max-width: 1400px; }
+pre, pre code { font-size: 15px; }
+math { font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math; }
+```
+
+## How to use this document
+
+This homework goes with the class document *Epidemics, Vaccination and Surveillance on Networks*. Each part below matches one section of it (Sections 1, 2, 3, 6, 7 and 8), and uses the same towns and the same functions. Work in this order for each part:
+
+1. Do the questions marked **by hand** first, on paper or in LaTeX.
+2. Fill in the `TODO` lines of the chunk. Each `TODO` asks for one small thing: a number, or a short piece of code. **Do not change any other line.**
+3. Run the chunk. The function `check()` prints your hand answer next to the answer R computes, and says `yes` when they agree to about 1%. If it says `CHECK`, find the mistake (in your hand work or in your `TODO`).
+4. Answer the questions marked **Q** in the text, in one to three sentences, where it says *Your answer*.
+
+You can knit at any time. A chunk whose `TODO`s are still empty shows an error message in red; it disappears when you fill them in.
+
+**Run time.** Some chunks run hundreds of simulated epidemics and take a minute or two. The number of runs is set at the top of each chunk.
+
+**What to submit** (commit **and push** to your GitHub repository, as in the setup guide): this file, `Network_Epidemics_Homework.Rmd`, with every `TODO` filled in and every **Q** answered; the knitted `Network_Epidemics_Homework.html`; and your hand work as one PDF (typed in LaTeX, with the `.tex` file, or handwritten and scanned).
+
+## 0. Tools
+
+Run this chunk first. It contains the functions of the class document, and `check()`. You do not need to change it.
+
+| Function | What it does |
+|:--|:--|
+| `make_town(k)` | builds a town by the configuration model, from each person's number of contacts `k` |
+| `qbar(d)` | excess degree $\bar{q}$ of a degree distribution `d` (a list with `k` and `pk`) |
+| `moments(g)` | $\langle k\rangle$, $\langle k^2\rangle$, largest degree, $\bar{q}$ and $T_c$ of a town `g` |
+| `beta_e_from_T(T, tau)` | the daily probability $\beta_e$ that gives transmissibility $T$ |
+| `sir_network(g, beta_e, ...)` | one epidemic; returns each person's day of infection (`NA` if never) |
+| `frac_large(g, T)` | fraction of 200 epidemics that infect more than 5% of the town |
+| `large_epidemic(g, T)` | runs epidemics until one infects more than 5% of the town |
+| `choose_doses(g, n, strategy)` | `n` people chosen `"random"`, `"hubs"` or `"acquaintances"` |
+| `attack(g, T, vac, runs)` | average fraction infected over `runs` epidemics, with `vac` vaccinated |
+| `check(mine, computed)` | puts your hand answers next to R's answers and says whether they agree |
+
+```{r tools}
+# ---- towns (class document, "Before we start") ----
+make_town <- function(k) {
+  if (sum(k) %% 2 == 1) k[1] <- k[1] + 1                                         # stubs come in pairs
+  simplify(make_graph(sample(rep(seq_along(k), k)), n = length(k), directed = FALSE))  # shuffle and pair
+}
+qbar <- function(d) sum(d$k^2 * d$pk) / sum(d$k * d$pk) - 1
+moments <- function(g) {
+  k <- degree(g)
+  qb <- mean(k^2) / mean(k) - 1
+  c(mean_k = mean(k), mean_k2 = mean(k^2), max_k = max(k), qbar = qb, T_c = 1 / qb)
+}
+N <- 5000
+townE  <- make_town(1 + rgeom(N, prob = 1/6))
+dist_E <- list(k = 1:200, pk = dgeom(0:199, prob = 1/6))
+
+# ---- transmission and epidemics (Sections 1-2) ----
+beta_e_from_T <- function(T, tau = 7) 1 - (1 - T)^(1 / tau)
+sir_network <- function(g, beta_e, tau = 7, protected = integer(0), respond = "none", max_days = 2000) {
+  N <- vcount(g)
+  el <- as_edgelist(g, names = FALSE)
+  from <- c(el[, 1], el[, 2]); to <- c(el[, 2], el[, 1])        # each edge in both directions
+  state <- rep(0L, N)                                          # 0 = S, 1 = I, 2 = R, 3 = protected
+  state[protected] <- 3L
+  t_inf <- rep(NA_real_, N)
+  free <- which(state == 0L)
+  patient0 <- free[sample(length(free), 1)]
+  state[patient0] <- 1L; t_inf[patient0] <- 0
+  k_mean <- mean(degree(g))
+  day <- 0
+  while (any(state == 1L) && day < max_days) {
+    day <- day + 1
+    if (respond != "none") {                                   # Section 7: people protect themselves
+      if (respond == "local")  n_seen <- tabulate(to[state[from] == 1L], nbins = N)
+      if (respond == "global") n_seen <- rep(k_mean * mean(state == 1L), N)
+      act <- which(state == 0L & runif(N) < 1 - (1 - beta_e)^n_seen)
+      state[act] <- 3L
+    }
+    risky <- which(state[from] == 1L & state[to] == 0L)
+    hit <- unique(to[risky][runif(length(risky)) < beta_e])
+    state[which(state == 1L & day - t_inf >= tau)] <- 2L
+    state[hit] <- 1L; t_inf[hit] <- day
+  }
+  attr(t_inf, "protected") <- which(state == 3L)
+  t_inf
+}
+frac_large <- function(g, T, runs = 200, cut = 0.05) {
+  mean(replicate(runs, sum(!is.na(sir_network(g, beta_e_from_T(T))))) > cut * vcount(g))
+}
+large_epidemic <- function(g, T, tries = 500) {
+  for (i in 1:tries) {
+    t_inf <- sir_network(g, beta_e_from_T(T))
+    if (mean(!is.na(t_inf)) > 0.05) return(t_inf)
+  }
+  stop("No large epidemic in ", tries, " tries: T is probably below the threshold.")
+}
+
+# ---- vaccination and sensors (Sections 6 and 8) ----
+friends_of_random <- function(g, n) {
+  picked <- integer(0)
+  while (length(picked) < n) {
+    i <- sample(vcount(g), 1)
+    nb <- as.vector(neighbors(g, i))
+    if (length(nb) > 0) picked <- unique(c(picked, nb[sample(length(nb), 1)]))
+  }
+  picked
+}
+choose_doses <- function(g, n, strategy) switch(strategy,
+  random = sample(vcount(g), n),
+  hubs   = order(degree(g), decreasing = TRUE)[seq_len(n)],
+  acquaintances = friends_of_random(g, n))
+attack <- function(g, T, vac, runs) {
+  mean(replicate(runs, sum(!is.na(sir_network(g, beta_e_from_T(T), protected = vac))))) / vcount(g)
+}
+
+# ---- checking ----
+# compare your hand answers (mine) with the answers computed by R (computed)
+check <- function(mine, computed, tol = 0.01) {
+  computed <- unname(computed)
+  ok <- abs(mine - computed) <= tol * pmax(1, abs(computed))
+  data.frame(quantity = names(mine), your_answer = unname(mine),
+             R_answer = round(computed, 4),
+             agree = ifelse(is.na(mine), "fill in", ifelse(ok, "yes", "CHECK")))
+}
+# stop a chunk politely while its TODOs are empty
+need <- function(...) if (anyNA(c(...))) stop("Fill in the TODO lines of this chunk first.")
+```
+
+------------------------------------------------------------------------
+
+## Part 1. From a contact to a transmission
+
+Class document, **Section 1**. A person is infectious for $\tau$ days and passes the infection to a given contact with probability $\beta_e$ each day, so the transmissibility is $T=1-(1-\beta_e)^\tau$.
+
+**By hand.**
+
+(a) With $\tau=7$ days and $\beta_e=0.05$, compute $T$.
+
+(b) Solve $T=1-(1-\beta_e)^\tau$ for $\beta_e$.
+
+(c) Use (b) to find the $\beta_e$ that gives $T=0.5$ when $\tau=3$, 7 and 14 days.
+
+```{r part1}
+# TODO 1.1: your hand answer to (a)
+my1a <- c(T = 0.3017)
+check(my1a, 1 - (1 - 0.05)^7)
+
+# the same T by simulation: days before the first transmission on 100,000 edges
+c(simulated = mean(rgeom(100000, 0.05) < 7))
+
+# TODO 1.2: your hand answers to (c)
+my1c <- c(tau_3 = 0.2063, tau_7 = 0.09428, tau_14 = 0.04830)
+check(my1c, beta_e_from_T(0.5, tau = c(3, 7, 14)))
+```
+
+**Q1.1.** Why does a shorter infectious period need a larger daily probability $\beta_e$ to give the same $T$?
+
+*Your answer:*
+The shorter the infectious period, the fewer chances an infectious individual has to successfully infect a contact, lowering the transmissability of the infection. To maintain the same level of transmissability, the chance of each contact resulting in a successful infection must increase.
+------------------------------------------------------------------------
+
+## Part 2. An epidemic on a network
+
+Class document, **Section 2**. The chunk runs 100 epidemics in town E at a low and a higher transmissibility, and records for each run the fraction of the town infected and the duration (the last day on which someone was infected).
+
+```{r part2, fig.height = 6.5, fig.alt="Four histograms: fraction of town E infected and duration of the outbreak, for 100 epidemics at each of two values of the transmissibility."}
+runs <- 100                                           # try changing
+# TODO 2.1: the two transmissibilities to compare: 0.15 and 0.3
+T_low <- 0.15; T_high <- 0.3
+need(T_low, T_high)
+
+one_run <- function(T) {
+  t_inf <- sir_network(townE, beta_e_from_T(T))
+  c(size = mean(!is.na(t_inf)), duration = max(t_inf, na.rm = TRUE))
+}
+out_low  <- replicate(runs, one_run(T_low))
+out_high <- replicate(runs, one_run(T_high))
+
+par(mfrow = c(2, 2), mar = c(4.5, 4.5, 2.5, 1))
+hist(out_low["size", ],      breaks = 30, xlim = c(0, 1), main = paste("T =", T_low),  xlab = "fraction infected")
+hist(out_low["duration", ],  breaks = 30, main = paste("T =", T_low),  xlab = "duration (days)")
+hist(out_high["size", ],     breaks = 30, xlim = c(0, 1), main = paste("T =", T_high), xlab = "fraction infected")
+hist(out_high["duration", ], breaks = 30, main = paste("T =", T_high), xlab = "duration (days)")
+par(mfrow = c(1, 1))
+
+```
+```{r To Do 2.2}
+# TODO 2.2: the fraction of runs that were tiny (less than 5% infected), for each T
+#           hint: out_low["size", ] is the vector of sizes at T_low
+countlow <- sum(out_low["size", ] <= 0.05)
+counthigh <- sum(out_high["size", ] <= 0.05)
+tiny <- c(low = countlow, high = counthigh)
+tiny
+```
+
+**Q2.1.** What fraction of the runs were tiny outbreaks at each $T$? Why does a tiny outbreak happen at all when $T$ is above the threshold?
+
+*Your answer:*
+73% at T=0.15 and 35% at T=0.3. Above the threshold, the disease is infectious enough that even if it starts at a small node, it will still spread significantly through the network from there.
+
+**Q2.2.** Compare the durations of the large epidemics. Do they last longer at the low or at the high $T$? Why?
+
+*Your answer:*
+They last longer at the low T because the susceptable population remains susceptible for longer. With higher T values, the disease exhausts its available hosts quicker, resulting in a shorter duration.
+
+------------------------------------------------------------------------
+
+## Part 3. An epidemic is a network with edges kept at random
+
+Class document, **Section 3**: the network's reproduction number is $R_0=T\,\bar{q}$, with $\bar{q}=\langle k^2\rangle/\langle k\rangle-1$, the threshold is $T_c=1/\bar{q}$, and mass action would say $R_0=T\langle k\rangle$.
+
+### 3A. Two towns with the same mean degree
+
+Town C: half the people have 2 contacts and half have 6. Town D: 90% have 2 contacts and 10% have 22.
+
+**By hand.**
+
+(a) For each town compute $\langle k\rangle$, $\langle k^2\rangle$, $\bar{q}$ and $T_c$.
+
+(b) For $T=0.2$, compute the network $R_0$ and the mass-action $R_0$ of each town. Which town should have large epidemics?
+
+```{r part3a}
+dist_C <- list(k = c(2, 6),  pk = c(0.5, 0.5))
+dist_D <- list(k = c(2, 22), pk = c(0.9, 0.1))
+mean_k  <- function(d) sum(d$k * d$pk)
+mean_k2 <- function(d) sum(d$k^2 * d$pk)
+
+# TODO 3.1: your hand answers to (a)
+my3a <- c(k_C = 4, k2_C = 20, qbar_C = 4, Tc_C = 1/4,
+          k_D = 4, k2_D = 52, qbar_D = 12, Tc_D = 1/12)
+check(my3a, c(mean_k(dist_C), mean_k2(dist_C), qbar(dist_C), 1 / qbar(dist_C),
+              mean_k(dist_D), mean_k2(dist_D), qbar(dist_D), 1 / qbar(dist_D)))
+
+# TODO 3.2: your hand answers to (b), at T = 0.2
+my3b <- c(network_C = 0.8, mass_action_C = 0.8, network_D = 2.4, mass_action_D = 0.8)
+check(my3b, 0.2 * c(qbar(dist_C), mean_k(dist_C), qbar(dist_D), mean_k(dist_D)))
+```
+
+Now build the two towns and run 200 epidemics in each at $T=0.2$.
+
+```{r part3a-sim}
+townC <- make_town(sample(c(2, 6),  N, replace = TRUE, prob = c(0.5, 0.5)))
+townD <- make_town(sample(c(2, 22), N, replace = TRUE, prob = c(0.9, 0.1)))
+round(rbind(C = moments(townC), D = moments(townD)), 3)
+c(C = frac_large(townC, 0.2), D = frac_large(townD, 0.2))       # fraction of large epidemics
+```
+
+**Q3.1.** Does the simulation agree with your prediction? Which of the two formulas for $R_0$ got which town right?
+
+*Your answer:*
+It does match my predictions. C's two formulas match, so they were both right. D's network $R_0$ predicted an epidemic, while the mass action $R_0$ did not. 28% of the runs had D experience an epidemic.
+
+### 3B. Erdős–Rényi and Barabási–Albert degrees
+
+As in the class document, both networks are built with `make_town()`: one with Poisson (Erdős–Rényi) degrees, one with the degrees of a Barabási–Albert network. This time the mean degree is 6.
+
+```{r part3b}
+# TODO 3.3: the mean degree, 6
+kbar <- 6
+need(kbar)
+netER <- make_town(rpois(N, kbar))
+netBA <- make_town(degree(sample_pa(N, m = kbar / 2, directed = FALSE)))
+mER <- moments(netER); mBA <- moments(netBA)
+round(rbind(ErdosRenyi = mER, BarabasiAlbert = mBA), 3)
+
+# TODO 3.4: how many times smaller the Barabasi-Albert T_c is, using mER[["T_c"]] and mBA[["T_c"]]
+ratio <- mER[["T_c"]]/mBA[["T_c"]]
+ratio
+```
+
+**Q3.2.** The two networks have the same mean degree. Which number in the table explains why their $T_c$ are so different?
+
+*Your answer:*
+The much larger $\langle k^2\rangle$ of the BabarasiAlbert network indicates that there is a much greater variance in the number of connections in the network, indicating the presence of hubs which can infect many people.
+
+### 3C. Is $T_c$ really the threshold?
+
+For each network, run epidemics at a transmissibility 30% below its $T_c$, and at one 50% above it.
+
+```{r part3c}
+# TODO 3.5: T below and above the threshold of each network
+#           hint: 0.7 * mER[["T_c"]] is 30% below the Erdos-Renyi threshold
+T_below_ER <- 0.7*mER[["T_c"]]; T_above_ER <- 1.3*mER[["T_c"]]
+T_below_BA <- 0.7*mBA[["T_c"]]; T_above_BA <- 1.3*mBA[["T_c"]]
+need(T_below_ER, T_above_ER, T_below_BA, T_above_BA)
+
+rbind(ErdosRenyi     = c(below = frac_large(netER, T_below_ER), above = frac_large(netER, T_above_ER)),
+      BarabasiAlbert = c(below = frac_large(netBA, T_below_BA), above = frac_large(netBA, T_above_BA)))
+```
+```{r part3c2}
+
+T_below_ER <- 0.7*mER[["T_c"]]; T_above_ER <- 0.15
+T_below_BA <- 0.7*mBA[["T_c"]]; T_above_BA <- 0.15
+need(T_below_ER, T_above_ER, T_below_BA, T_above_BA)
+
+rbind(ErdosRenyi     = c(below = frac_large(netER, T_below_ER), above = frac_large(netER, T_above_ER)),
+      BarabasiAlbert = c(below = frac_large(netBA, T_below_BA), above = frac_large(netBA, T_above_BA)))
+```
+**Q3.3.** Do the large epidemics appear only above $T_c$, in both networks? A transmissibility of 0.15 is above one threshold and below the other: which network would have large epidemics at $T=0.15$?
+
+*Your answer:*
+The large epidemics only appeared above the critical threshold for both networks. The Barabasi-Albert network experiences large epidemics at T=0.15.
+
+------------------------------------------------------------------------
+
+## Part 6. Vaccination before the epidemic
+
+Class document, **Section 6**. With random vaccination of a fraction $p$, large epidemics stop when $p\ge p_c=1-1/R_0$.
+
+**By hand.**
+
+(a) Town E has $\bar{q}=10$. At $T=0.3$, compute $R_0$ and $p_c$.
+
+(b) Town E has $\langle k\rangle=6$ and $\langle k^2\rangle=66$. Compute $\langle k^2\rangle/\langle k\rangle$, the mean number of contacts of a person reached by following an edge (*Network Foundations*, Proposition 3.1).
+
+```{r part6a}
+# TODO 6.1: your hand answers to (a) and (b)
+my6 <- c(R0 = 3, p_c = 2/3, k2_over_k = 11)
+check(my6, c(0.3 * qbar(dist_E), 1 - 1 / (0.3 * qbar(dist_E)), qbar(dist_E) + 1))
+```
+
+### 6A. How much vaccine does each strategy need?
+
+For each coverage $p$, the chunk vaccinates town E with each strategy, runs 20 epidemics, and records the average fraction infected. It then finds, for each strategy, the smallest coverage at which fewer than 1% are infected. This chunk takes a few minutes.
+
+```{r part6b, fig.alt="Average fraction of town E infected against the fraction vaccinated, for random, hubs-first and acquaintance vaccination, with a dotted vertical line at the critical coverage."}
+runs <- 20                                            # try changing
+# TODO 6.2: the transmissibility, 0.3
+T <- 0.3
+need(T)
+ps <- seq(0, 0.8, by = 0.05)
+res_vac <- sapply(c("random", "hubs", "acquaintances"), function(s)
+  sapply(ps, function(p) attack(townE, T, choose_doses(townE, round(p * N), s), runs)))
+matplot(ps, res_vac, type = "b", pch = c(1, 19, 17), lty = 1, col = c("grey40", "black", "#D55E00"),
+        xlab = "fraction vaccinated p", ylab = "average fraction infected", las = 1)
+abline(v = 1 - 1 / (T * qbar(dist_E)), lty = 3)
+legend("topright", c("random", "hubs first", "acquaintances"), pch = c(1, 19, 17),
+       col = c("grey40", "black", "#D55E00"), bty = "n")
+sapply(as.data.frame(res_vac), function(y) min(ps[y < 0.01]))   # smallest coverage below 1%
+```
+
+**Q6.1.** Is the coverage that random vaccination needs close to your $p_c$? How many times less vaccine do hubs first and acquaintances need?
+
+*Your answer:*
+The random vaccination is close to half, which is roughly 1/6 less than what I predicted. Hubs first is 3 and 2/3 times less than random, and aquantances is 1 and 4/7 times less than random 
+
+### 6B. Why acquaintances work
+
+```{r part6c}
+# TODO 6.3: the mean number of contacts of 500 named acquaintances
+#           (as for random people, but with the strategy "acquaintances")
+
+# I dont' understand what this question is asking.
+
+k_random   <- mean(degree(townE)[choose_doses(townE, 500, "random")])
+k_acquaint <- 11
+c(random = k_random, acquaintances = k_acquaint, k2_over_k = qbar(dist_E) + 1)
+```
+
+**Q6.2.** Compare the mean number of contacts of the acquaintances with $\langle k^2\rangle/\langle k\rangle$ from (b). Why does asking random people for a contact find well-connected people, without anyone knowing the network?
+
+*Your answer:*
+If a large number of randomly selected people choose a person they know, anyone that is chosen by many people has a high chance of being a hub because they are connected to several random people.
+------------------------------------------------------------------------
+
+## Part 7. When people protect themselves
+
+Class document, **Section 7**. People react to global information (the town's prevalence) or to local information (their own infected contacts). The chunk runs 50 epidemics in town E with no response, global response and local response, at two transmissibilities, and records the average fraction infected and the fraction who protected themselves.
+
+The number of **infections averted per protected person** compares the two responses:
+$$
+\frac{\text{infected with no response}-\text{infected with this response}}{\text{protected with this response}}.
+$$
+
+```{r part7}
+runs <- 50                                            # try changing
+run_behaviour <- function(T) sapply(c("none", "global", "local"), function(r) rowMeans(replicate(runs, {
+  t_inf <- sir_network(townE, beta_e_from_T(T), respond = r)
+  c(infected = mean(!is.na(t_inf)), protected = length(attr(t_inf, "protected")) / N)
+})))
+b_low  <- run_behaviour(0.15)
+b_high <- run_behaviour(0.3)
+round(b_low, 3); round(b_high, 3)
+
+# TODO 7.1: infections averted per protected person, from a table b like the ones above
+#           hint: b["infected", "none"] is the fraction infected with no response,
+#                 b["protected", "local"] the fraction protected with local response
+averted <- function(b) c(global = (b["infected", "none"] - b["infected", "global"])/b["protected", "global"], local = (b["infected", "none"] - b["infected", "local"])/b["protected", "local"])
+round(rbind(T_0.15 = averted(b_low), T_0.3 = averted(b_high)), 2)
+```
+
+**Q7.1.** Does local information prevent more infections per protected person than global information, at both values of $T$? Does the gap grow or shrink when the disease is more transmissible?
+
+*Your answer:*
+Local information prevents more infections per protected person by about one additional person per protected person than global information for both values of T. The gap grows slightly as the disease becomes more transmissible. 
+
+**Q7.2.** Using Section 5 of the class document (who gets infected, and when), explain why the people who react under local information are the people whose protection matters most.
+
+*Your answer:*
+With global information, people who are not near the epidemic react, even if they are at no risk for infection. Local information guarantees that the people reacting are doing so if they are actually at risk of infection.
+
+------------------------------------------------------------------------
+
+## Part 8. Surveillance: whom to watch
+
+Class document, **Section 8**. For each group of sensors, the **lead** is how many days before the town its average infection day comes, and the **attack ratio** is the fraction of the group infected divided by the fraction of the town infected.
+
+`lead_table()` runs 30 large epidemics in town E at $T=0.2$ and returns the average lead and attack ratio of each group.
+
+```{r part8-tools}
+lead_table <- function(sensors, T = 0.2, runs = 30) {
+  leads <- replicate(runs, {
+    t_inf <- large_epidemic(townE, T)
+    town_day <- mean(t_inf, na.rm = TRUE); town_att <- mean(!is.na(t_inf))
+    sapply(sensors, function(who) c(lead_days = town_day - mean(t_inf[who], na.rm = TRUE),
+                                    attack_ratio = mean(!is.na(t_inf[who])) / town_att))
+  })
+  round(apply(leads, c(1, 2), mean), 2)
+}
+three_groups <- function(n) list(random  = choose_doses(townE, n, "random"),
+                                 friends = choose_doses(townE, n, "acquaintances"),
+                                 hubs    = choose_doses(townE, n, "hubs"))
+```
+
+### 8A. Few or many sensors
+
+```{r part8a}
+# TODO 8.1: a small and a large number of sensors: 50 and 1000
+n_small <- 50; n_large <- 1000
+need(n_small, n_large)
+lead_table(three_groups(n_small))
+lead_table(three_groups(n_large))
+```
+
+**Q8.1.** Which group's lead changes most when there are more sensors? Why do the hubs lose some of their advantage when there are 1000 of them?
+
+*Your answer:*
+The random lead drops by 98%, and the hubs drops by roughly 4 days. If there is 1000 hubs, the disease can spread through a number of routes aside from each individual hub, so they do not provide as accurate a picture of the infection.
+
+### 8B. Friends of friends
+
+A new way to choose sensors: ask a random person to name a contact, and ask that contact to name one of **their** contacts.
+
+```{r part8b}
+friends_of_friends <- function(g, n) {
+  picked <- integer(0)
+  while (length(picked) < n) {
+    i <- sample(vcount(g), 1)
+    nb <- as.vector(neighbors(g, i)); if (length(nb) == 0) next
+    j <- nb[sample(length(nb), 1)]                    # a contact of i
+    nb2 <- as.vector(neighbors(g, j))                 # the contacts of j
+    # TODO 8.2: one of j's contacts, chosen at random (copy how j was chosen from nb)
+    f <- nb2[sample(length(nb2), 1)]
+    need(f)
+    picked <- unique(c(picked, f))
+  }
+  picked
+}
+sensors <- c(three_groups(250), list(friends_of_friends = friends_of_friends(townE, 250)))
+lead_table(sensors)
+```
+
+**Q8.2.** Do friends of friends give a longer lead than friends? Is their attack ratio further from 1? Would you recommend them to a health department, and why?
+
+*Your answer:*
+Friends of Friends does not provide a longer lead than friends. The attack ratio is closer to 1. I would not recommend this method over friends or hubs.
