@@ -1,0 +1,287 @@
+---
+title: "Math Modelling Project Phase 2"
+output: html_notebook
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE, fig.width = 7.5, fig.height = 4.8)
+library(deSolve)
+library(ggplot2)
+theme_set(theme_minimal(base_size = 14))
+```
+## Two cities linked by travel
+variable definition
+$$\beta_k$$ The infection transmission coefficient of city k
+$$m$$ The rate of travel between the two cities in either direction
+$$s_k$$ $$i_k$$ $$e_k$$ $$r_k$$ The portion of city k in each category. 
+
+```{r model}
+seir <- function(t, y, parms) {
+  with(as.list(c(y, parms)), {
+    dS1 <- -beta1 * S1 * I1 - m*S1 + m*S2
+    dS2 <- -beta2 * S2 * I2 - m*S2 + m*S1
+    dS <- c(dS1, dS2)
+    
+    dE1 <- beta1 * S1 * I1 - sigma * E1 - m * E1 + m * E2
+    dE2 <- beta2 * S2 * I2 - sigma * E2 - m * E2 + m * E1
+    dE <- c(dE1, dE2)
+    
+    dI1 <- sigma * E1 - gamma * I1 -m * I1 + m * I2
+    dI2 <- sigma * E2 - gamma * I2 -m * I2 + m * I1
+    dI <- c(dI1, dI2)
+    
+    dR1 <- gamma * I1 -m*R1 + m*R2
+    dR2 <- gamma * I2 -m*R2 + m*R1
+    dR <- c(dR1, dR2)
+    
+    list(c(dS, dE, dI, dR))
+  })
+}
+```
+
+```{r parameters}
+parms <- c(beta1  = 0.68,
+           beta2 = 0.68*2,
+           m = 0.25*0.1,
+           sigma = 1 / 1.9,        
+           gamma = 1 / 4.1) 
+```
+
+```{r solver}
+run_seir <- function(parms, y0, times) {
+  as.data.frame(ode(y = y0, times = times, func = seir, parms = parms,
+                    rtol = 1e-8, atol = 1e-12))
+}
+
+y0    <- c(S1 = (1)*0.5-.35 - 1e-4, S2 = (1)*0.5, E1 = 0, E2 = 0, I1 = 1e-4, I2 = 0,  R1 = 0, R2 = 0)   # All vulnerable, infection starting in city A
+times <- seq(0, 200, by = 0.5)
+out   <- run_seir(parms, y0, times)
+head(out)
+```
+
+```{r first-plot}
+to_long <- function(out, vars = c("S1", "E1", "I1", "R1")) {
+  data.frame(time        = rep(out$time, length(vars)),
+             compartment = factor(rep(vars, each = nrow(out)), levels = vars),
+             fraction    = unlist(out[vars], use.names = FALSE))
+}
+
+ggplot(to_long(out), aes(time, fraction, colour = compartment)) +
+  geom_line(linewidth = 1) +
+  labs(x = "time (days)", y = "fraction of the population",
+       title = "One SEIR epidemic")
+```
+```{r first-plot}
+to_long <- function(out, vars = c("S2", "E2", "I2", "R2")) {
+  data.frame(time        = rep(out$time, length(vars)),
+             compartment = factor(rep(vars, each = nrow(out)), levels = vars),
+             fraction    = unlist(out[vars], use.names = FALSE))
+}
+
+ggplot(to_long(out), aes(time, fraction, colour = compartment)) +
+  geom_line(linewidth = 1) +
+  labs(x = "time (days)", y = "fraction of the population",
+       title = "One SEIR epidemic")
+```
+Finding Peak Times
+```{r peak time}
+t_peak1 <- out$time[which.max(out$I1)]
+t_peak2 <- out$time[which.max(out$I2)]
+peakSize1 <- max(out$I1)
+peakSize2 <- max(out$I2)
+sprintf("City A peaks at time %f with quantity of infected %f\n", t_peak1, peakSize1)
+sprintf("City B peaks at time %f with quantity of infected %f\n", t_peak2, peakSize2)
+```
+```{r loop tests}
+for(j in 1:5){
+  cat("\n")
+  print(sprintf("-------------------------- BETA2 = %d x BETA1 ------------------------", j))
+  for(i in 10:1){
+    parms <- c(beta1  = 0.68,
+             beta2 = 0.68*j,
+             m = 0.25*(0.1*i),
+             sigma = 1 / 1.9,        
+             gamma = 1 / 4.1)
+    out   <- run_seir(parms, y0, times)
+    t_peak1 <- out$time[which.max(out$I1)]
+    t_peak2 <- out$time[which.max(out$I2)]
+    peakSize1 <- max(out$I1)
+    peakSize2 <- max(out$I2)
+    #print(sprintf("M = %f City A peaks at time %f with quantity of infected %f", i*0.1, t_peak1, peakSize1))
+    #print(sprintf("M = %f City B peaks at time %f with quantity of infected %f", i*0.1, t_peak2, peakSize2))
+    print(sprintf("%f,%f,%f,%f,%f", i*0.1, peakSize1*100, t_peak1, 100*peakSize2, t_peak2))
+    #cat("\n")
+  }
+}
+```
+```{r Diagrams Beta 1A}
+mvals <- c(1,0.9,0.8,0.7,0.6,0.5,0.4,0.3,0.2,0.1)
+
+A00 <- c(1.5155,1.5155,1.5155,1.5155,1.5155,1.5155,1.5155,1.5155,1.5155,1.5155)
+A350 <- c(0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01
+)
+A035 <- c(0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01
+)
+A1717 <- c(0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01
+)
+plot(mvals, A00, col="red", ylim=c(0,2), type="l", xlab="Rate of Travel reduction from base", ylab = "Percent of Population infected at peak", main = "B1 City A")
+lines(mvals, A350,col="blue")
+lines(mvals, A035,col="darkgreen",lty=2)
+lines(mvals, A1717,col="black", lty=0)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+
+```
+```{r Diagrams Beta 1B}
+mvals <- c(1,0.9,0.8,0.7,0.6,0.5,0.4,0.3,0.2,0.1)
+
+B00 <- c(1.5155,1.5115,1.5115,1.5115,1.5115,1.5115,1.5115,1.5115,1.5115,1.5115)
+B350 <- c(0.0028,0.0027,0.0026,0.0025,0.0025,0.0023,0.0022,0.002,0.0018,0.0018)
+B035 <- c(0.002752,0.002693,0.002626,0.002548,0.002456,0.002344,0.002203,0.002019,0.001769,0.00143)
+B1717 <- c(0.003005,0.002965,0.00292,0.002866,0.002799,0.002713,0.002598,0.002432,0.002168,0.001661)
+plot(mvals, B00, col="red", ylim=c(0,2), type="l", xlab="Rate of Travel reduction from base", ylab = "Percent of Population infected at peak", main = "B1 City B")
+lines(mvals, B350,col="blue")
+lines(mvals, B035,col="darkgreen",lty=2)
+lines(mvals, B1717,col="black", lty=0)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+
+```
+```{r Diagrams Beta1 Sum}
+S00 <- A00+B00
+S350 <- A350+B350
+S035 <- A035+B035
+S1717 <- A1717+B1717
+plot(mvals, S00, col="red", ylim=c(0,3.5), type="l", xlab="Rate of Travel reduction from base", ylab = "Percent of Population infected at peak", main = "Sum of Both Cities infected peaks")
+lines(mvals, S350,col="blue")
+lines(mvals, S035,col="darkgreen",lty=2)
+lines(mvals, S1717,col="black", lty=0)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+```
+```{r Beta 2 diagrams}
+mvals <- c(1,0.9,0.8,0.7,0.6,0.5,0.4,0.3,0.2,0.1)
+
+A00 <- c(5.5694,5.5407,5.5048,5.4547,5.3849,5.2807,5.1231,4.8601,4.3894,3.4365)
+A350 <- c(0.9068,0.913,0.9202,0.9284,0.9376,0.9467,0.9529,0.9472,0.9025,0.7544)
+A035 <- c(0.90679,0.913003,0.920199,0.92843,0.937566,0.946683,0.952902,0.947167,0.902485,0.754403)
+A1717 <- c(0.906821,0.91304,0.920215,0.928391,0.937477,0.94649,0.952485,0.946163,0.898489,0.714738)
+plot(mvals, A00, col="red", ylim=c(0,9), type="l", xlab="Fraction of Travel Allowed", ylab = "Percent of Population infected at peak", main = "B2 City A")
+lines(mvals, A350,col="blue")
+lines(mvals, A035,col="darkgreen",lty=2)
+lines(mvals, A1717,col="black", lty=3)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+
+B00 <- c(6.2913,6.371,6.4689,6.5911,6.7438,6.9379,7.1858,7.506,7.9136,8.4411)
+B350 <- c(1.0324,1.06,1.0948,1.1401,1.2004,1.2834,1.4017,1.5765,1.8423,2.3923)
+B035 <- c(1.03243,1.05997,1.094815,1.140076,1.200425,1.283399,1.401725,1.576531,1.842341,2.392342)
+B1717 <- c(1.032477,1.059999,1.094839,1.140082,1.200317,1.283163,1.401137,1.574899,1.834422,2.200723)
+plot(mvals, B00, col="red", ylim=c(0,13), type="l", xlab="Fraction of Travel Allowed", ylab = "Percent of Population infected at peak", main = "B2 City B")
+lines(mvals, B350,col="blue")
+lines(mvals, B035,col="darkgreen",lty=2)
+lines(mvals, B1717,col="black", lty=3)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+
+S00 <- A00+B00
+S350 <- A350+B350
+S035 <- A035+B035
+S1717 <- A1717+B1717
+plot(mvals, S00, col="red", ylim=c(0,19), type="l", xlab="Fraction of Travel Allowed", ylab = "Percent of Population infected at peak", main = "Sum of Both Cities infected peaks")
+lines(mvals, S350,col="blue")
+lines(mvals, S035,col="darkgreen",lty=2)
+lines(mvals, S1717,col="black", lty=3)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+```
+
+```{r Beta 3 Diagrams}
+A00 <- c(8.6131,8.518,8.4025,8.2419,8.0311,7.3082,7.3082,6.6791,5.6983,4.0639)
+A350 <- c(2.685425,2.680657,2.671718,2.654676,2.625064,2.571674,2.478022,2.309749,2.011232,1.458763)
+A035 <- c(2.685425,2.680657,2.671718,2.654676,2.625064,2.571674,2.478022,2.309749,2.011232,1.458763)
+A1717 <- c(2.684935,2.6805,2.671564,2.654154,2.62453,2.571209,2.475679,2.302771,1.981971,1.362416)
+plot(mvals, A00, col="red", ylim=c(0,14), type="l", xlab="Fraction of Travel Allowed", ylab = "Percent of Population infected at peak", main = "B3 City A")
+lines(mvals, A350,col="blue")
+lines(mvals, A035,col="darkgreen",lty=2)
+lines(mvals, A1717,col="black", lty=3)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+
+B00 <- c(10.2202,10.5146,10.5146,10.7048,10.9,11.201,11.5256,11.9138,12.3919,13.0062)
+B350 <- c(3.229361,3.310531,3.409428,3.53149,3.683226,3.875412,4.118485,4.430257,4.894782,6.274885)
+B035 <- c(3.229361,3.310531,3.409428,3.53149,3.683226,3.875412,4.118485,4.430257,4.894782,6.274885)
+B1717 <- c(3.229283,3.309783,3.409125,3.530993,3.683006,3.873473,4.11442,4.417253,4.788085,5.235309)
+plot(mvals, B00, col="red", ylim=c(0,18), type="l", xlab="Fraction of Travel Allowed", ylab = "Percent of Population infected at peak", main = "B3 City B")
+lines(mvals, B350,col="blue")
+lines(mvals, B035,col="darkgreen",lty=2)
+lines(mvals, B1717,col="black", lty=3)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+
+S00 <- A00+B00
+S350 <- A350+B350
+S035 <- A035+B035
+S1717 <- A1717+B1717
+plot(mvals, S00, col="red", ylim=c(0,26), type="l", xlab="Fraction of Travel Allowed", ylab = "Percent of Population infected at peak", main = "Sum of Both Cities infected peaks")
+lines(mvals, S350,col="blue")
+lines(mvals, S035,col="darkgreen",lty=2)
+lines(mvals, S1717,col="black", lty=3)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+```
+
+```{r Beta 4 Diagrams}
+A00 <- c(10.6403,10.4647,10.252,9.981,9.6223,9.1442,8.4966,7.586,6.2862,4.2958)
+A350 <- c(4.186252,4.148892,4.097563,4.024789,3.919925,3.766712,3.539209,3.199184,2.680148,1.818888)
+A035 <- c(4.186252,4.148892,4.097563,4.024789,3.919925,3.766712,3.539209,3.199184,2.680148,1.818888)
+A1717 <- c(4.186102,4.148418,4.096204,4.023136,3.918553,3.764916,3.533633,3.176901,2.615289,1.694431)
+plot(mvals, A00, col="red", ylim=c(0,16), type="l", xlab="Fraction of Travel Allowed", ylab = "Percent of Population infected at peak", main = "B4 City A")
+lines(mvals, A350,col="blue")
+lines(mvals, A035,col="darkgreen",lty=2)
+lines(mvals, A1717,col="black", lty=3)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+
+B00 <- c(12.9599,13.1032,13.277,13.277,13.708,13.9808,14.3165,14.7213,15.2094,15.8529)
+B350 <- c(5.180139,5.290409,5.419843,5.57703,5.764358,5.989482,6.267451,6.638387,7.310682,9.30977)
+B035 <- c(5.180139,5.290409,5.419843,5.57703,5.764358,5.989482,6.267451,6.638387,7.310682,9.30977)
+B1717 <- c(5.180135,5.289919,5.420288,5.574424,5.76254,5.984837,6.251654,6.571413,6.954777,7.414407)
+plot(mvals, B00, col="red", ylim=c(0,23), type="l", xlab="Fraction of Travel Allowed", ylab = "Percent of Population infected at peak", main = "B4 City B")
+lines(mvals, B350,col="blue")
+lines(mvals, B035,col="darkgreen",lty=2)
+lines(mvals, B1717,col="black", lty=3)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+
+S00 <- A00+B00
+S350 <- A350+B350
+S035 <- A035+B035
+S1717 <- A1717+B1717
+plot(mvals, S00, col="red", ylim=c(0,34), type="l", xlab="Fraction of Travel Allowed", ylab = "Percent of Population infected at peak", main = "Sum of Both Cities infected peaks")
+lines(mvals, S350,col="blue")
+lines(mvals, S035,col="darkgreen",lty=2)
+lines(mvals, S1717,col="black", lty=3)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+```
+
+```{r Beta 5 Diagrams}
+A00 <- c(12.0148,11.7707,11.467,11.0869,10.6071,9.9926,9.1849,8.0931,6.5851,4.3996)
+A350 <- c(5.332257,5.25607,5.156128,5.022257,4.8412,4.592175,4.251849,3.773439,3.093792,2.021791)
+A035 <- c(5.332257,5.25607,5.156128,5.022257,4.8412,4.592175,4.251849,3.773439,3.093792,2.021791)
+A1717 <- c(5.331378,5.25666,5.154427,5.01957,4.838955,4.586282,4.236316,3.732434,2.995105,1.877856)
+plot(mvals, A00, col="red", ylim=c(0,17), type="l", xlab="Fraction of Travel Allowed", ylab = "Percent of Population infected at peak", main = "B5 City A")
+lines(mvals, A350,col="blue")
+lines(mvals, A035,col="darkgreen",lty=2)
+lines(mvals, A1717,col="black", lty=3)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+
+B00 <- c(14.8824,15.0208,15.1932,15.3826,15.6091,15.8861,16.1952,16.6127,17.1017,17.7326)
+B350 <- c(6.718923,6.838586,6.979889,7.144498,7.338322,7.570277,7.868839,8.305537,9.189142,11.55825)
+B035 <- c(6.718923,6.838586,6.979889,7.144498,7.338322,7.570277,7.868839,8.305537,9.189142,11.55825)
+B1717 <- c(6.717978,6.83576,6.976638,7.139997,7.331496,7.561115,7.828881,8.141092,8.517444,8.976733)
+plot(mvals, B00, col="red", ylim=c(0,27), type="l", xlab="Fraction of Travel Allowed", ylab = "Percent of Population infected at peak", main = "B5 City B")
+lines(mvals, B350,col="blue")
+lines(mvals, B035,col="darkgreen",lty=2)
+lines(mvals, B1717,col="black", lty=3)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+
+S00 <- A00+B00
+S350 <- A350+B350
+S035 <- A035+B035
+S1717 <- A1717+B1717
+plot(mvals, S00, col="red", ylim=c(0,40), type="l", xlab="Fraction of Travel Allowed", ylab = "Percent of Population infected at peak", main = "Sum of Both Cities infected peaks")
+lines(mvals, S350,col="blue")
+lines(mvals, S035,col="darkgreen",lty=2)
+lines(mvals, S1717,col="black", lty=3)
+legend("topleft", c("0 Vaccination Baseline", "Vaccinating City A", "Vaccinating City B", "Equal Vaccination"), col=c("red","blue", "darkgreen", "black"), lty=c(1,1,2,3))
+```
