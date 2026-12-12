@@ -1,0 +1,465 @@
+---
+title: "Option C: Two Cities Linked by Travel (guided revision)"
+author: "Jamie Keene"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 9, fig.height = 4.8, dpi = 110)
+library(deSolve)
+library(ggplot2)
+theme_set(theme_minimal(base_size = 14))
+# Okabe-Ito colours: readable with the common forms of colour blindness
+col_strategy <- c("No vaccine"           = "#000000",
+                  "Equal split"          = "#009E73",
+                  "Crowded city B first" = "#D55E00",
+                  "City A first"         = "#0072B2")
+```
+
+## How to use this file
+
+This file keeps **your research question** (two cities of the same size,
+city B more crowded than city A, travel between them, and three ways to use
+the vaccine) and rebuilds the model so that it follows the Option C rules of
+the project and the Week 5 notes.
+
+* Run the chunks **in order**, from the top. The big simulation chunk
+  (Section 6) takes a little while.
+* Every section ends with a box **"For your report"**. Those are the
+  questions your written report must answer, in your own words, using the
+  numbers and figures that the chunk produces.
+* The values you may want to change are all in Section 1. If you change
+  one, say so in your report and run the whole file again.
+
+**What changed compared with your first version, and why**
+
+1. **Proportions of each city.** In Option C (and Week 5), $s_k, e_k, i_k, r_k$
+   are fractions of **city $k$'s own population**, so at the start
+   $s_A + e_A + i_A + r_A = 1$ in city A, and the same in city B. Your first
+   version started each city at $0.5$ but kept the term $\beta S I$. That
+   halves the transmission: with $S_A = 0.5$, city A had
+   $R_0 = 0.68 \times 0.5 \times 4.1 \approx 1.4$ instead of $2.80$ (Week 5,
+   Section 3, "Why $S_1+S_2=2$ this week"). This is why the epidemic with equal
+   cities peaked at only about 1.5%.
+2. **Vaccinated people stay in the population.** They go into a new
+   compartment $v_k$ and travel like everyone else. Before, they were just
+   removed from $S$, so the two cities ended up with different sizes.
+3. **Budget of 30% of the whole population** (project Rule 3):
+   $(p_A + p_B)/2 = 0.3$, where $p_k$ is the fraction of city $k$ vaccinated.
+   Before, 35% of the whole population came out of city A alone, which is
+   70% of that city.
+4. **A realistic travel rate.** $m$ is the fraction of each city's residents
+   who move to the other city **per day**. $m = 0.25$ means a quarter of each
+   city moves every day, so the two cities behave like one. That is why your
+   three vaccination strategies gave the same numbers. Here the baseline is
+   $m_0 = 0.01$ per day (1% per day), and we reduce it all the way to $0$.
+5. **The outcome is the final size.** We report the proportion of the whole
+   population ever infected (the attack rate), and the peak of the
+   **total** prevalence. Adding the two cities' peaks is not meaningful,
+   because the peaks happen on different days.
+6. **$R_0$ from the next-generation matrix**, as every pair must report.
+7. **No copying numbers by hand.** Every result is computed in R and stored
+   in a data frame, and every figure and table is built from it.
+
+## 1. Parameters
+
+```{r parameters}
+sigma <- 1 / 1.9          # rate of leaving the exposed class (per day)
+gamma <- 1 / 4.1          # recovery rate (per day)
+
+# Base model (Stage 1): a 3-day doubling time gives R0 and beta
+r_obs   <- log(2) / 3                                   # early growth rate
+R0_base <- (1 + r_obs / sigma) * (1 + r_obs / gamma)    # Homework 2, Question 6
+beta_A  <- R0_base * gamma                              # transmission in city A
+c(r = r_obs, R0_base = R0_base, beta_A = beta_A)        # check: 0.231, 2.80, 0.683
+
+# Your design: city B is f times as crowded as city A, beta_B = f * beta_A
+factors <- c(1, 2, 3, 4, 5)
+
+# Travel: baseline rate m0 (per day), reduced to a fraction of it
+m0          <- 0.01
+travel_frac <- seq(0, 1, by = 0.1)
+
+# Vaccine budget: 30% of the whole population, (pA + pB) / 2 = 0.3
+budget <- 0.3
+
+# The epidemic starts in city A
+seed <- 1e-4
+```
+
+## 2. The model
+
+People in each city are susceptible ($s$), exposed ($e$), infectious ($i$),
+recovered ($r$) or vaccinated ($v$). Inside city $k$ the transmission
+coefficient is $\beta_k$. Everyone, whatever their status, moves to the other
+city at per-capita rate $m$. For city A:
+$$
+\begin{aligned}
+s_A' &= -\beta_A s_A i_A - m s_A + m s_B, &
+e_A' &= \beta_A s_A i_A - \sigma e_A - m e_A + m e_B,\\
+i_A' &= \sigma e_A - \gamma i_A - m i_A + m i_B, &
+r_A' &= \gamma i_A - m r_A + m r_B,\\
+v_A' &= - m v_A + m v_B,
+\end{aligned}
+$$
+and the same for city B with A and B exchanged.
+
+```{r model}
+two_cities <- function(t, y, parms) {
+  with(as.list(c(y, parms)), {
+    dsA <- -betaA * sA * iA - m * sA + m * sB
+    dsB <- -betaB * sB * iB - m * sB + m * sA
+    deA <-  betaA * sA * iA - sigma * eA - m * eA + m * eB
+    deB <-  betaB * sB * iB - sigma * eB - m * eB + m * eA
+    diA <-  sigma * eA - gamma * iA - m * iA + m * iB
+    diB <-  sigma * eB - gamma * iB - m * iB + m * iA
+    drA <-  gamma * iA - m * rA + m * rB
+    drB <-  gamma * iB - m * rB + m * rA
+    dvA <- -m * vA + m * vB
+    dvB <- -m * vB + m * vA
+    list(c(dsA, dsB, deA, deB, diA, diB, drA, drB, dvA, dvB))
+  })
+}
+
+# Solve the model. f = crowding factor of city B, m = travel rate,
+# pA, pB = fractions of city A and city B vaccinated before the epidemic.
+run_cities <- function(f, m, pA = 0, pB = 0, t_end = 1500) {
+  parms <- c(betaA = beta_A, betaB = f * beta_A,
+             sigma = sigma, gamma = gamma, m = m)
+  y0 <- c(sA = 1 - pA - seed, sB = 1 - pB,
+          eA = 0, eB = 0, iA = seed, iB = 0,
+          rA = 0, rB = 0, vA = pA, vB = pB)
+  as.data.frame(ode(y = y0, times = seq(0, t_end, by = 0.5),
+                    func = two_cities, parms = parms,
+                    rtol = 1e-8, atol = 1e-12))
+}
+
+# The numbers we report from one simulation
+summarise_run <- function(out) {
+  n     <- nrow(out)
+  total <- (out$iA + out$iB) / 2           # prevalence in the whole population
+  dayB  <- if (max(out$iB) > 1e-6) out$time[which.max(out$iB)] else NA
+  c(final_A     = out$rA[n],               # proportion of city A ever infected
+    final_B     = out$rB[n],
+    final_total = (out$rA[n] + out$rB[n]) / 2,
+    peak_total  = max(total),
+    day_total   = out$time[which.max(total)],
+    day_A       = out$time[which.max(out$iA)],
+    day_B       = dayB,
+    left_over   = out$eA[n] + out$eB[n] + out$iA[n] + out$iB[n])
+}
+```
+
+The last entry, `left_over`, should be essentially $0$. If it is not, the
+epidemic had not ended by `t_end`; make `t_end` larger.
+
+> **For your report.** Draw the flow diagram with the five compartments in
+> each city, the travel arrows (labelled $m$) between matching compartments,
+> and $v_A$, $v_B$. List the parameters and their values in a table
+> (Section 1), including $m_0$ and what it means in words.
+
+## 3. Checks (run these before trusting anything else)
+
+```{r checks}
+# (a) With equal cities and no travel, city A is the base model.
+out0 <- run_cities(f = 1, m = 0)
+final_size_eq <- uniroot(function(z) z - (1 - exp(-R0_base * z)),
+                         c(0.01, 0.999))$root
+c(peak_A = max(out0$iA), day_A = out0$time[which.max(out0$iA)],
+  final_A = tail(out0$rA, 1), final_size_relation = final_size_eq,
+  city_B_infected = max(out0$iB))
+
+# (b) Each city keeps size 1 at all times, even with unequal vaccination.
+out1 <- run_cities(f = 3, m = m0, pA = 0, pB = 0.6)
+sizeA <- with(out1, sA + eA + iA + rA + vA)
+sizeB <- with(out1, sB + eB + iB + rB + vB)
+max(abs(c(sizeA, sizeB) - 1))           # should be about 0
+```
+
+> **For your report.** Check (a): the final size of city A must agree with the
+> final-size relation $z = 1 - e^{-R_0 z}$ (Week 1), about $0.92$, and city B
+> is never infected when $m = 0$. Explain why in one sentence. Check (b):
+> explain why the city sizes stay equal to 1 (Week 5, Section 3, Step 1).
+
+## 4. The next-generation matrix
+
+Infected compartments $x = (e_A, e_B, i_A, i_B)$. A person who travels is not
+a new infection, so the travel terms go into $\mathcal V$, not $\mathcal F$
+(project document, Option C). At the disease-free state with a fraction
+$p_k$ of city $k$ vaccinated, $s_k = 1 - p_k$, so
+$$
+F = \begin{pmatrix}
+0 & 0 & \beta_A(1-p_A) & 0\\
+0 & 0 & 0 & \beta_B(1-p_B)\\
+0&0&0&0\\ 0&0&0&0
+\end{pmatrix},
+\qquad
+V = \begin{pmatrix}
+\sigma+m & -m & 0 & 0\\
+-m & \sigma+m & 0 & 0\\
+-\sigma & 0 & \gamma+m & -m\\
+0 & -\sigma & -m & \gamma+m
+\end{pmatrix},
+$$
+$K = FV^{-1}$ and $R_0 = \rho(K)$.
+
+```{r ngm}
+spec_rad <- function(A) max(Mod(eigen(A, only.values = TRUE)$values))
+
+ngm_two_cities <- function(f, m, pA = 0, pB = 0) {
+  F <- matrix(0, 4, 4)
+  F[1, 3] <- beta_A * (1 - pA)
+  F[2, 4] <- f * beta_A * (1 - pB)
+  V <- matrix(c(sigma + m, -m,        0,         0,
+                -m,        sigma + m, 0,         0,
+                -sigma,    0,         gamma + m, -m,
+                0,         -sigma,    -m,        gamma + m),
+              nrow = 4, byrow = TRUE)
+  K <- F %*% solve(V)
+  list(F = F, V = V, K = K, R0 = spec_rad(K),
+       r = max(Re(eigen(F - V, only.values = TRUE)$values)))   # early growth rate
+}
+
+# Checks: m = 0 gives max(beta_A, beta_B) / gamma; large m gives the average
+sapply(factors, function(f)
+  c(f = f,
+    R0_m0      = ngm_two_cities(f, 0)$R0,
+    f_times_R0 = max(1, f) * R0_base,
+    R0_m_large = ngm_two_cities(f, 100)$R0,
+    average    = (1 + f) / 2 * R0_base))
+```
+
+Now $R_0$ as travel changes, for each crowding factor:
+
+```{r R0-vs-m, fig.alt="R0 against travel rate m on a logarithmic axis, one line per crowding factor of city B."}
+m_grid <- 10^seq(-4, 0, length.out = 81)
+d_R0 <- expand.grid(m = m_grid, f = factors)
+d_R0$R0 <- mapply(function(f, m) ngm_two_cities(f, m)$R0, d_R0$f, d_R0$m)
+
+ggplot(d_R0, aes(m, R0, colour = factor(f))) +
+  geom_line(linewidth = 1) +
+  geom_vline(xintercept = m0, linetype = 2, colour = "grey40") +
+  geom_hline(yintercept = 1, colour = "grey60") +
+  scale_x_log10() +
+  scale_colour_viridis_d(end = 0.9, name = expression(beta[B] / beta[A])) +
+  labs(x = "travel rate m (per day, log scale)", y = expression(R[0]),
+       title = "Figure 1. Travel moves R0 between the crowded-city value and the average",
+       subtitle = "dashed line: baseline travel m0")
+```
+
+> **For your report.** Write down $F$, $V$ and explain why travel is in $V$.
+> Use Figure 1 to answer the Option C question: *does reducing travel change
+> $R_0$, or only the timing?* What are the two limits ($m \to 0$ and $m$
+> large) and why? Note that for $f = 5$, city B alone has
+> $R_0 \approx 14$, which is more like measles than influenza. Say whether you
+> keep $f = 4, 5$ and why (you can change `factors` in Section 1).
+
+## 5. One epidemic in detail
+
+```{r curves, fig.alt="Prevalence in city A and city B against time, for no vaccine and an equal split, with city B twice as crowded and baseline travel."}
+f_show <- 2
+curves <- rbind(
+  data.frame(run_cities(f_show, m0),            strategy = "No vaccine"),
+  data.frame(run_cities(f_show, m0, 0.3, 0.3),  strategy = "Equal split"))
+long <- rbind(
+  data.frame(time = curves$time, strategy = curves$strategy, city = "City A", i = curves$iA),
+  data.frame(time = curves$time, strategy = curves$strategy, city = "City B", i = curves$iB))
+long$strategy <- factor(long$strategy, levels = c("No vaccine", "Equal split"))
+
+ggplot(subset(long, time <= 300), aes(time, 100 * i, colour = city)) +
+  geom_line(linewidth = 1) +
+  facet_wrap(~ strategy) +
+  scale_colour_manual(values = c("City A" = "#0072B2", "City B" = "#D55E00")) +
+  labs(x = "time (days)", y = "infectious (% of the city)", colour = NULL,
+       title = paste0("Figure 2. City B (", f_show, "x as crowded) at baseline travel"))
+```
+
+> **For your report.** Which city peaks first, and why does city B's epidemic
+> start later even though it is more crowded? What does the vaccine change?
+
+## 6. The main experiment: travel reduction and vaccination strategy
+
+For every crowding factor, every level of travel, and four strategies with
+the same budget of 30%:
+
+* **No vaccine**: $p_A = p_B = 0$.
+* **Equal split**: $p_A = p_B = 0.3$ (this is random vaccination).
+* **Crowded city B first**: $p_A = 0$, $p_B = 0.6$.
+* **City A first** (where the epidemic starts): $p_A = 0.6$, $p_B = 0$.
+
+```{r sweep}
+strategies <- data.frame(
+  strategy = names(col_strategy),
+  pA = c(0, budget, 0, 2 * budget),
+  pB = c(0, budget, 2 * budget, 0))
+
+grid <- expand.grid(f = factors, frac = travel_frac,
+                    k = seq_len(nrow(strategies)))
+
+res <- do.call(rbind, lapply(seq_len(nrow(grid)), function(j) {
+  f  <- grid$f[j]; frac <- grid$frac[j]; s <- strategies[grid$k[j], ]
+  out <- run_cities(f, frac * m0, s$pA, s$pB)
+  data.frame(f = f, frac = frac, m = frac * m0, strategy = s$strategy,
+             R0 = ngm_two_cities(f, frac * m0, s$pA, s$pB)$R0,
+             t(summarise_run(out)))
+}))
+res$strategy <- factor(res$strategy, levels = names(col_strategy))
+
+max(res$left_over)   # should be about 0 (every epidemic finished)
+```
+
+```{r fig-final, fig.height = 4.6, fig.alt="Percent of the whole population ever infected against the fraction of travel allowed, one panel per crowding factor, one line per vaccination strategy."}
+lab_f <- function(x) paste0("beta_B = ", x, " x beta_A")
+
+ggplot(res, aes(frac, 100 * final_total, colour = strategy, shape = strategy)) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2) +
+  facet_wrap(~ f, nrow = 1, labeller = labeller(f = lab_f)) +
+  scale_colour_manual(values = col_strategy) +
+  scale_x_continuous(breaks = c(0, 0.5, 1)) +
+  labs(x = expression("fraction of travel allowed (m / " * m[0] * ")"),
+       y = "% of whole population ever infected",
+       colour = NULL, shape = NULL,
+       title = "Figure 3. Final size: travel reduction and vaccination strategy") +
+  theme(legend.position = "bottom")
+```
+
+```{r fig-delay, fig.height = 4.2, fig.alt="Delay in days between the peak in city A and the peak in city B against the fraction of travel allowed, no vaccine, one line per crowding factor."}
+d_delay <- subset(res, strategy == "No vaccine" & !is.na(day_B))
+d_delay$delay <- d_delay$day_B - d_delay$day_A
+
+ggplot(d_delay, aes(frac, delay, colour = factor(f))) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  scale_colour_viridis_d(end = 0.9, name = expression(beta[B] / beta[A])) +
+  labs(x = expression("fraction of travel allowed (m / " * m[0] * ")"),
+       y = "peak in B minus peak in A (days)",
+       title = "Figure 4. Time between the peaks of the two cities (no vaccine)")
+```
+
+> **For your report.** Use Figure 3 to answer: when does reducing travel lower
+> the final size, and when does it not? Which strategy is best for each
+> crowding factor? Does the ranking of strategies change as travel is
+> reduced? Use Figure 4 for the timing question. Look at $m/m_0 = 0$ in
+> Figure 3: why is "City A first" so good there? (Hint: where does the
+> epidemic start, and can it reach city B?)
+
+## 7. Where should the vaccine go?
+
+Keep the budget at 30% and move the doses gradually from city A to city B:
+$p_B$ goes from $0$ to $0.6$ and $p_A = 0.6 - p_B$. We do it at baseline
+travel and at one tenth of it.
+
+```{r split}
+share_B <- seq(0, 2 * budget, by = 0.05)
+grid2 <- expand.grid(f = factors, pB = share_B, frac = c(1, 0.1))
+
+res2 <- do.call(rbind, lapply(seq_len(nrow(grid2)), function(j) {
+  f <- grid2$f[j]; pB <- grid2$pB[j]; pA <- 2 * budget - pB
+  m <- grid2$frac[j] * m0
+  data.frame(f = f, pA = pA, pB = pB, frac = grid2$frac[j],
+             R0 = ngm_two_cities(f, m, pA, pB)$R0,
+             t(summarise_run(run_cities(f, m, pA, pB))))
+}))
+res2$travel <- factor(ifelse(res2$frac == 1, "baseline travel", "travel cut to 10%"),
+                      levels = c("baseline travel", "travel cut to 10%"))
+```
+
+```{r fig-split, fig.height = 5.4, fig.alt="Percent ever infected against the share of the vaccine given to city B, one panel per crowding factor, for baseline travel and travel cut to 10 percent."}
+best <- do.call(rbind, lapply(split(res2, list(res2$f, res2$travel)),
+                              function(d) d[which.min(d$final_total), ]))
+
+ggplot(res2, aes(pB / (2 * budget), 100 * final_total)) +
+  geom_line(linewidth = 1, colour = "#4f2d7f") +
+  geom_point(data = best, colour = "#D55E00", size = 3) +
+  facet_grid(travel ~ f, labeller = labeller(f = lab_f)) +
+  scale_x_continuous(labels = function(x) paste0(100 * x, "%"),
+                     breaks = c(0, 0.5, 1)) +
+  labs(x = "share of the vaccine given to city B",
+       y = "% of whole population ever infected",
+       title = "Figure 5. Best way to split 30% coverage (orange: best split)")
+```
+
+> **For your report.** Where is the best split for each crowding factor? Is it
+> ever "all to one city"? How does the answer change when travel is cut to
+> 10%?
+>
+> **Important point to explain.** With this kind of travel, everyone moves,
+> vaccinated people included, so after a time of order $1/m$ days both cities
+> have the same share vaccinated (and the same share susceptible), whatever
+> split you chose. Targeting can only matter if
+> the epidemic happens **before** that mixing is complete. This is exactly
+> why all your strategies gave the same numbers when $m = 0.25$ (mixing in a
+> few days). The value of $R_0$ with $p_A \ne p_B$ from Section 4 describes
+> the moment of vaccination, not the long run.
+
+## 8. The common output table (project Rule 4)
+
+At baseline travel $m_0$, for every crowding factor.
+
+```{r min-coverage}
+# Smallest total coverage (pA + pB) / 2 for which some split gives R0 < 1
+min_coverage <- function(f, m, step = 0.005) {
+  for (cov in seq(0, 1, by = step)) {
+    pB <- seq(max(0, 2 * cov - 1), min(1, 2 * cov), length.out = 101)
+    pA <- pmax(0, 2 * cov - pB)
+    Rp <- mapply(function(a, b) ngm_two_cities(f, m, a, b)$R0, pA, pB)
+    if (min(Rp) < 1)
+      return(c(coverage = cov, pA = pA[which.min(Rp)], pB = pB[which.min(Rp)]))
+  }
+  c(coverage = NA, pA = NA, pB = NA)
+}
+```
+
+```{r table}
+tab <- do.call(rbind, lapply(factors, function(ff) {
+  R0   <- ngm_two_cities(ff, m0)$R0
+  rate <- ngm_two_cities(ff, m0)$r
+  mc   <- min_coverage(ff, m0)
+  eq   <- subset(res,  f == ff & frac == 1 & strategy == "Equal split")
+  bs   <- subset(best, f == ff & travel == "baseline travel")
+  data.frame(
+    "beta_B / beta_A"                = ff,
+    "R0"                             = round(R0, 2),
+    "doubling time (days)"           = round(log(2) / rate, 1),
+    "critical coverage, random"      = paste0(round(100 * (1 - 1 / R0)), "%"),
+    "smallest coverage, best split"  = paste0(round(100 * mc["coverage"]), "%"),
+    "final size, 30% random"         = paste0(round(100 * eq$final_total, 1), "%"),
+    "peak, 30% random"               = paste0(round(100 * eq$peak_total, 2), "%"),
+    "best split (share to B)"        = paste0(round(100 * bs$pB / (2 * budget)), "%"),
+    "final size, 30% best split"     = paste0(round(100 * bs$final_total, 1), "%"),
+    "peak, 30% best split"           = paste0(round(100 * bs$peak_total, 2), "%"),
+    check.names = FALSE)
+}))
+knitr::kable(tab, caption = "Table 1. Common outputs at baseline travel m0.")
+```
+
+> **For your report.** Put Table 1 in your report. Compare with the base model
+> (every pair's baseline): $R_0 = 2.80$, critical coverage $64\%$, and the
+> final size with 30% random vaccination from Stage 1. Note that Option C
+> does not calibrate to the 3-day doubling time (project notes); the
+> doubling-time column shows how much faster the two-city epidemic grows.
+
+## 9. What your report should contain
+
+Follow the same structure as the other groups:
+
+1. **Introduction**: the question, in two or three sentences.
+2. **Model**: diagram, equations, parameter table, and the two checks of
+   Section 3.
+3. **$R_0$**: $F$, $V$, Figure 1, and the answer to the Option C question.
+4. **Results**: Figures 2--5 and Table 1, each with one paragraph saying what
+   it shows. Use numbers from the output ("cutting travel to 10% lowers the
+   final size from X% to Y%").
+5. **Discussion**: which strategy you would recommend, for which crowding
+   factor, and the limitation of this travel model (Section 7, "Important
+   point").
+
+Please use the figures as R makes them (save them with `ggsave`, or knit
+this file to HTML and include the plots), with readable axis labels and a
+caption under each one. No Excel screenshots.
